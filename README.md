@@ -6,12 +6,14 @@ Order food from any AI assistant, over MCP. Built for the India AI Open, Round 2
 
 | Part | State |
 |---|---|
-| M1 Auth and profile | API done, no screens yet |
+| M1 Auth and profile | Done |
 | M2 Commerce API and order simulator | Done |
 | M3 MCP server | Done, tested with the official MCP client |
-| M4 Genie agent and web app | Not started |
-| M5 Guardrails in code | Done for the API and MCP tools |
+| M4 Genie agent and web app | Done, tested with free Groq models |
+| M5 Guardrails in code | Done |
 | M6 Evals | Not started |
+| G1 Streaming with tool trace, G3 live tracking | Done |
+| G2 Memory of past orders | Built, not yet tested with a real model |
 | Deployment | Not started |
 
 ## Run it
@@ -25,7 +27,7 @@ npm test
 npm run typecheck
 ```
 
-To use a real Postgres, copy `.env.example` to `.env` and set `DATABASE_URL`. Tables and seed data are created on first start.
+Copy `.env.example` to `.env`. Genie's chat needs `GROQ_API_KEY`; the API and MCP server work without it. To use a real Postgres, set `DATABASE_URL`. Tables and seed data are created on first start.
 
 ## Get a test token
 
@@ -48,8 +50,17 @@ Use the token as `Authorization: Bearer <token>` on `/mcp` (Streamable HTTP). To
 
 The server cannot see whether a third-party assistant really asked its user before calling `place_order`. It can only make sure a preview of that exact cart came first.
 
+## How Genie decides
+
+- Genie uses the same MCP tools as any other assistant, but the model is never given `place_order`.
+- After a preview, only a short plain "yes" in the very next message orders, and code handles that yes. "Yes, but make it two" goes back to the model.
+- Limits said in chat ("no peanuts", "I'm vegetarian", "under 300") are read by code and added to the profile for that chat. They can only make it stricter.
+- It asks one question when the request has no usable clue, and otherwise picks a dish and shows a preview.
+- Free models have small quotas, so Genie moves to the next model when one is used up.
+
 ## AI usage log
 
 | Date | Tool | Used for |
 |---|---|---|
 | 21 Dec 2026 | Claude Code | Wrote the backend, MCP server, tests and this README from the contest brief |
+| 21 Dec 2026 | Claude Code | Wrote the Genie agent and web page, and tested them in a browser and with real models |
