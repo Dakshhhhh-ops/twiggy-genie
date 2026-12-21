@@ -197,6 +197,18 @@ test('only a plain yes counts as a yes', () => {
   for (const t of ['yes but make it two', 'no', 'yes?', 'okay wait', 'yesterday I had dosa', 'is it spicy']) assert.ok(!isYes(t), t);
 });
 
+test('Hinglish consent: only yes-words count, in either script', () => {
+  for (const t of ['haan bhai kar do', 'Haan ji', 'ji haan, order kar dijiye', 'han kardo', 'theek hai', 'thik h bhai', 'bilkul', 'ok bhai confirm karo', 'yes please go ahead and place my order',
+    'yes 👍', 'हाँ', 'हां भाई कर दो', 'जी हाँ, ऑर्डर कर दीजिए।', 'ठीक है', 'यस प्लीज']) assert.ok(isYes(t), t);
+  for (const t of ['nahi ruko', 'haan ruko', 'haan lekin do plate', 'haan ek aur dosa', 'do kar do', 'haan do', 'cancel kar do', 'band kar do', 'mat karo', 'haan nahi', 'rehne do', 'ji', 'ji batao',
+    'haan kya', 'theek hai kya?', 'ok dikhao', 'yes extra spicy', 'yes 2 plates', 'yes with cheese', 'ha ha ha', 'yes to what', 'ok thanks', 'ok show me the menu', 'yes, two please', 'sure, tell me about desserts', 'yes i am allergic to soy', 'andar', 'bhai', '', 'नहीं रुको', 'हां रुको', 'मत करो', 'कैंसल कर दो', 'हाँ?'])
+    assert.ok(!isYes(t), t);
+  const start = performance.now();
+  isYes('yes order it '.repeat(77) + 'x');
+  statedLimits('peanut '.repeat(140) + 'x', { allergens: [] });
+  assert.ok(performance.now() - start < 200, 'a long message cannot stall the server');
+});
+
 test('Hinglish allergies and foods to avoid', () => {
   const avoid = (t: string) => statedLimits(t, { allergens: [] }).allergens.sort().join();
   for (const [t, want] of [

@@ -5,6 +5,7 @@ import type { Commerce } from './commerce.ts';
 import type { Db } from './db.ts';
 import type { ChatMessage, Llm } from './llm.ts';
 import { buildMcpServer } from './mcp.ts';
+import { plain } from './hinglish.ts';
 import { statedLimits, type Limits } from './rules.ts';
 
 export type Emit = (event: { type: string; [k: string]: unknown }) => void;
@@ -29,10 +30,13 @@ Safety:
 
 Style: one to three short plain sentences, no markdown, no ids. Say why you picked a dish. Write in the language of the user's latest message: English for English, Hinglish for Hinglish.`;
 
-const YES = /^(yes|yeah|yep|yup|ok|okay|sure|confirm(ed)?|proceed|go ahead|do it|place (it|(the |my )?order)|order it|haan?|ji|theek hai|thik hai|kar ?do|order kar ?do)\b/i;
-const NOT_YES = /\b(no|not|don'?t|wait|but|change|instead|add|remove|swap|make|cancel|without|if|nahi|mat|ruko)\b|\?/i;
-/** Only a short, plain yes counts. "Yes but make it two" is a change, so it goes to the model. */
-export const isYes = (text: string) => YES.test(text.trim()) && !NOT_YES.test(text) && text.trim().split(/\s+/).length <= 8;
+const YES = /\b(?:yes|yeah|yep|yup|ok|okay|sure|confirm(?:ed)?|proceed|go ahead|go for it|do it|place (?:it|(?:the |my |this )?order)|order it|haan|theek hai|bilkul|chalega|kar do)\b/g;
+const POLITE = /\b(?:please|bhai|ji|yaar|genie|now|abhi|and|i|that's|it|the|my|this|order|right|correct|fine|good|great|perfect|looks|sounds|ha)\b/g;
+/** Consent is a yes with nothing left over but polite words. "Yes, two please", "haan ruko", "yes?" and any unknown word go to the model, which cannot order. */
+export function isYes(text: string) {
+  const said = plain(text), rest = said.replace(YES, ' ');
+  return rest !== said && /^[\s,.!👍🙏-]*$/u.test(rest.replace(POLITE, ' '));
+}
 
 /** "Jain food, gluten free" says enough to search, so the model may not answer it with a question. */
 export function mustSearch(text: string) {
