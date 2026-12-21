@@ -195,6 +195,43 @@ test('only a plain yes counts as a yes', () => {
   for (const t of ['yes but make it two', 'no', 'yes?', 'okay wait', 'yesterday I had dosa', 'is it spicy']) assert.ok(!isYes(t), t);
 });
 
+test('Hinglish allergies and foods to avoid', () => {
+  const avoid = (t: string) => statedLimits(t, { allergens: [] }).allergens.sort().join();
+  for (const [t, want] of [
+    ['moongfali se allergy hai', 'peanut'], ['mujhe mungphali ki allergy hai', 'peanut'], ['mujhe allergy hai moong fali se', 'peanut'], ['मुझे मूँगफली से बहुत एलर्जी है', 'peanut'],
+    ['moongfali aur doodh se allergy hai', 'dairy,peanut'], ['allergic to cashews, eggs and soy', 'egg,soy,tree_nut'], ['no peanuts or dairy please', 'dairy,peanut'], ['no peanuts or soy', 'peanut,soy'], ['no nuts, dairy or soy', 'dairy,peanut,soy,tree_nut'], ['allergic to peanuts and milk', 'dairy,peanut'],
+    ["can't eat peanuts", 'peanut'], ['i can’t eat peanuts', 'peanut'], ['allergic to all nuts', 'peanut,tree_nut'], ['peanuts nahi', 'peanut'], ['not allergic to nuts', ''], ['peanut chikki', ''], ["i don't eat eggs", 'egg'],
+    ['anda nahi khata', 'egg'], ['main ande nahi khati', 'egg'], ['anda bilkul mat dalna', 'egg'], ['bina ande ka cake', 'egg'], ['anda se allergy hai', 'egg'], ['eggless cake', 'egg'], ['मैं अंडा नहीं खाता', 'egg'], ['बिना अण्डे के', 'egg'],
+    ['doodh ke bina', 'dairy'], ['paneer se allergy hai', 'dairy'], ['lactose intolerant', 'dairy'], ['kaju nahi chahiye', 'tree_nut'], ['maida nahi chalega', 'gluten'], ['jhinga se allergy hai', 'shellfish'], ['nuts se dikkat hai', 'peanut,tree_nut'],
+    ['moongfali se allergy nahi hai', ''], ['anda se koi problem nahi', ''], ['anda chalega', ''], ['anda biryani bhej do', ''], ['300 ke andar kuch bhi', ''], ['anda dalna mat bhoolna', ''],
+    ['no peanuts, egg biryani please', 'peanut'], ['peanut se allergy hai egg biryani bhejo', 'peanut'], ['chicken nahi anda chalega', ''], ['no paneer', ''], ['bina pyaaz', ''], ['no @constructor', ''], ['doodh wali chai', ''],
+  ]) assert.equal(avoid(t), want, t);
+  for (const word of ['egg', 'anda']) for (const t of [`${word} nahi khata`, `${word} se allergy hai`])
+    assert.ok(all.filter((d) => d.veg_type === 'egg').every((d) => blockedReason(d, 'nonveg', statedLimits(t, { allergens: [] }).allergens)), t);
+});
+
+test('an allergy is never lost because of the words around it', () => {
+  const avoid = (t: string) => statedLimits(t, { allergens: [] }).allergens.sort().join();
+  for (const [t, want] of [
+    ["I'm allergic to fish and peanuts", 'peanut'], ['allergic to sesame, peanuts and dairy', 'dairy,peanut'], ['allergic to both peanuts and soy', 'peanut,soy'], ['allergies: peanuts', 'peanut'],
+    ['allergic to dairy/peanuts', 'dairy,peanut'], ['mujhe anda aur moongfali dono se allergy hai', 'egg,peanut'], ['mujhe moongfali aur til se allergy hai', 'peanut'], ['prawns make me ill', 'shellfish'], ["I'm coeliac", 'gluten'],
+    ['no fish or peanuts', 'peanut'], ['no onion, garlic and dairy', 'dairy'], ['exclude peanuts', 'peanut'], ["can't tolerate gluten", 'gluten'], ['nothing with peanuts', 'peanut'], ['keep nuts out of it', 'peanut,tree_nut'], ['peanuts are not allowed', 'peanut'], ['I hate eggs', 'egg'],
+    ['no allergies except peanuts', 'peanut'], ['not allergic to nuts, but allergic to dairy', 'dairy'], ['no dairy, peanut allergy', 'dairy,peanut'], ['egg se allergy nahi hai, moongfali se allergy hai', 'peanut'], ["please don't ever give me egg, I have an allergy", 'egg'],
+    // Denials and plain wishes are not allergies.
+    ["I don't have a nut allergy", ''], ['I have no nut allergy', ''], ['no allergies', ''], ["I'm not really allergic to nuts", ''], ['allergic to peanuts, get me egg biryani', 'peanut'], ["allergic to fish and peanuts but I love egg", 'peanut'],
+    ['no thanks, egg biryani', ''], ['no problem and egg curry please', ''],
+  ]) assert.equal(avoid(t), want, t);
+});
+
+test('the preview names allergens, and overlapping messages keep the limit', async () => {
+  const { token } = await mcp({});
+  const rice = pick((d) => d.name.startsWith('Lemon Rice'));
+  assert.match((await say(token, 'lemon rice', use('add_to_cart', { dish_id: rice.id }), { content: 'Tangy.' })).text, /Contains .*peanut/);
+  await Promise.all(['I am allergic to fish and peanuts', 'hello there'].map((message) => post('/api/chat', { message }, token).then((r) => r.text())));
+  const after = await say(token, 'one more lemon rice', use('add_to_cart', { dish_id: rice.id }), { content: 'It has peanut.' });
+  assert.ok(after.events.some((e) => e.type === 'tool_result' && !e.ok), 'blocked');
+});
+
 test('code decides when there is enough to search on', () => {
   for (const t of ['jain food, gluten free', 'a dessert under 150', 'vegetarian dinner without dairy']) assert.ok(mustSearch(t), t);
   for (const t of ['something nice', 'make it two', 'I am allergic to soy', 'what food do you have']) assert.ok(!mustSearch(t), t);

@@ -176,7 +176,7 @@ export async function createCommerce(db: Db) {
     return db.tx(async (q) => {
       const user = await lockUser(q, caller);
       const { cart: c, snapshot } = await checkedCart(user, q);
-      return { ...c, address: user.address, ...(await newConfirmation(q, user.id, snapshot, 1)), will_ask_twice_because: reaskReasons(user, c.total) };
+      return { ...c, allergens: [...new Set(c.items.flatMap((i) => dishOf(i.dish_id).allergens))].sort(), address: user.address, ...(await newConfirmation(q, user.id, snapshot, 1)), will_ask_twice_because: reaskReasons(user, c.total) };
     });
   }
 

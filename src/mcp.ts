@@ -83,7 +83,7 @@ export function buildMcpServer(shop: Commerce, user: User) {
 
   server.registerTool('preview_order', {
     description: 'Check the cart and get a confirmation_id, valid for 10 minutes and for this exact cart. Show the preview to the user and wait for their yes.',
-    outputSchema: Cart.extend({ address: z.string(), confirmation_id: z.string(), expires_at: z.string(), will_ask_twice_because: z.array(z.string()) }).shape,
+    outputSchema: Cart.extend({ allergens: z.array(z.string()).describe('In any dish of this order'), address: z.string(), confirmation_id: z.string(), expires_at: z.string(), will_ask_twice_because: z.array(z.string()) }).shape,
     annotations: { destructiveHint: false, openWorldHint: false },
   }, () => reply(() => shop.preview(user)));
 

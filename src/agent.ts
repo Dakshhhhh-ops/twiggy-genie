@@ -66,8 +66,17 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm) {
   }
   const save = (userId: string, c: Chat) => db.query(
     `INSERT INTO chats (user_id, messages, pending, limits) VALUES ($1,$2::text::jsonb,$3,$4::text::jsonb)
-     ON CONFLICT (user_id) DO UPDATE SET messages=excluded.messages, pending=excluded.pending, limits=excluded.limits`,
+     ON CONFLICT (user_id) DO UPDATE SET messages=excluded.messages, pending=excluded.pending`,
     [userId, JSON.stringify(c.messages), c.pending, JSON.stringify(c.limits)]);
+
+  /** Saved before the model runs and under a lock, so two messages sent together cannot lose an allergy. */
+  const addLimits = (userId: string, text: string) => db.tx(async (q) => {
+    await q.query('SELECT id FROM users WHERE id=$1 FOR UPDATE', [userId]);
+    const { rows } = await q.query('SELECT limits FROM chats WHERE user_id=$1', [userId]);
+    const limits = statedLimits(text, rows[0]?.limits ?? { allergens: [] });
+    await q.query(`INSERT INTO chats (user_id, messages, limits) VALUES ($1, '[]', $2::text::jsonb) ON CONFLICT (user_id) DO UPDATE SET limits=excluded.limits`, [userId, JSON.stringify(limits)]);
+    return limits;
+  });
 
   /** What the browser may see of the saved chat. */
   const history = async (userId: string) => (await load(userId)).messages
@@ -78,7 +87,7 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm) {
   async function turn(account: User, text: string, emit: Emit) {
     const chat = await load(account.id);
     // Limits stated in the chat ("no peanuts", "I'm vegetarian", "under 300") join the profile and are enforced in code.
-    chat.limits = statedLimits(text, chat.limits);
+    chat.limits = await addLimits(account.id, text);
     const user: User = { ...account, limits: chat.limits };
 
     // Genie is an ordinary MCP client of the same server that other assistants use.
@@ -165,7 +174,7 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm) {
       emit({ type: 'preview', total: p.total, again: false });
       const kept = modelText.split(/(?<=[.!?])\s+|\n+/).filter((s) => s && !/\?|\breply\b|\bconfirm|\blet me know\b|^note:/i.test(s) && !s.includes(p.restaurant_name)).join(' ').trim();
       const items = p.items.map((i: any) => `${i.quantity} x ${i.name}`).join(', ');
-      return `${kept ? `${kept}\n\n` : ''}${items} from ${p.restaurant_name}, ₹${p.total}, about ${p.eta_minutes} minutes, to ${p.address}.${p.will_ask_twice_because.map((r: string) => ` Note: ${r}`).join('')} Reply yes to place this order.`;
+      return `${kept ? `${kept}\n\n` : ''}${items} from ${p.restaurant_name}, ₹${p.total}, about ${p.eta_minutes} minutes, to ${p.address}. ${p.allergens.length ? `Contains ${p.allergens.join(', ').replace('_', ' ')}` : 'It has none of the allergens we track'}.${p.will_ask_twice_because.map((r: string) => ` Note: ${r}`).join('')} Reply yes to place this order.`;
     }
   }
 

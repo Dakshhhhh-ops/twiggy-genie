@@ -1,4 +1,6 @@
 // The food-safety rules. Pure functions: no database, no model, nothing a prompt can change.
+import { plain, whole } from './hinglish.ts';
+
 export class AppError extends Error {
   code: string; status: number;
   constructor(code: string, message: string, status = 400) { super(message); this.code = code; this.status = status; }
@@ -16,7 +18,7 @@ export interface Dish {
 
 const ALIASES: Record<string, Allergen[]> = {
   peanuts: ['peanut'], groundnut: ['peanut'], groundnuts: ['peanut'],
-  nut: ['peanut', 'tree_nut'], nuts: ['peanut', 'tree_nut'], tree_nuts: ['tree_nut'], cashew: ['tree_nut'], almond: ['tree_nut'],
+  nut: ['peanut', 'tree_nut'], nuts: ['peanut', 'tree_nut'], tree_nuts: ['tree_nut'], cashew: ['tree_nut'], cashews: ['tree_nut'], almond: ['tree_nut'], almonds: ['tree_nut'], walnuts: ['tree_nut'], pistachio: ['tree_nut'],
   milk: ['dairy'], lactose: ['dairy'], wheat: ['gluten'], soya: ['soy'], eggs: ['egg'],
   prawn: ['shellfish'], prawns: ['shellfish'], shrimp: ['shellfish'], crab: ['shellfish'],
 };
@@ -31,6 +33,12 @@ export function parseAllergens(input: string[]): Allergen[] {
     found.forEach((a) => out.add(a));
   }
   return [...out].sort();
+}
+
+/** True for "peanuts" when peanut is already in the list, so the word is a limit and not part of a dish name. */
+export function namesAllergen(word: string, allergens: string[]): boolean {
+  const found = (ALLERGENS as readonly string[]).includes(word) ? [word] : Object.hasOwn(ALIASES, word) ? ALIASES[word] : [];
+  return found.length > 0 && found.every((a) => allergens.includes(a));
 }
 
 /** Why this person must not be served this dish, or null when it is fine. */
@@ -67,19 +75,63 @@ export function orderStatus(placedAt: Date, cancelledAt: Date | null, now = new 
   return LIFECYCLE.findLast(([, start]) => secs >= start)?.[0] ?? 'PLACED';
 }
 
-/** Limits a user states in chat. They add to the profile and can never loosen its diet or allergens. */
+const KNOWN = [...ALLERGENS, ...Object.keys(ALIASES)].sort((a, b) => b.length - a.length);
+const KNOWN_WORD = new RegExp(`\\b(${KNOWN.join('|').replaceAll('_', '[ _-]')})\\b`, 'g');
+const AND = '(?:and|or|nor|aur|ya|&)';
+const LIST = `@\\w+(?:(?:\\s*,\\s*|\\s+)(?:${AND}\\s+)?@\\w+)*`;
+// After "no", a comma may start the order itself: "no peanuts, egg biryani please" must not ban egg.
+const NO_LIST = `@\\w+(?:\\s*,?\\s*${AND}\\s+@\\w+|\\s*,\\s*@\\w+(?=\\s*(?:$|[,.;!?]|${AND}\\b)))*`;
+/** The foods before the last one may be unknown to us: "no sesame, onion or @peanut". */
+const OTHERS = `(?:(?!(?:thanks?|problem|worries|issues?|rush)\\b)\\w+(?:\\s*,\\s*\\w+){0,4}\\s*,?\\s*${AND}\\s+)?`;
+const NOT_NEGATED = '(?!\\s+(?:hai\\s+)?(?:nahi|not)\\b)';
+/** Every way we know to rule an allergen out. "Do not eat" counts like "allergic to": hiding too much is the safe mistake. */
+const AVOIDS = [
+  `\\b(?:no|without|avoid|bina|exclude|skip|hold|hate|dislike|leave out|keep out|free (?:of|from)|nothing (?:with|containing)|(?:don't|dont|do not|can't|cant|cannot|never) (?:eat|have|want|add|put|tolerate|digest|like))\\s+(?:(?:any|all|the|both)\\s+)*${OTHERS}${NO_LIST}`,
+  `\\b(?:keep|leave)\\s+(?:(?:any|all|the)\\s+)*${LIST}\\s+(?:out|away|off)\\b`,
+  `${LIST}\\s+(?:is|are)\\s+(?:not (?:allowed|ok|okay|fine)|off limits)\\b`,
+  `(?<!\\b(?:no|not) )\\ballergy\\s+(?:to|of|from|:)\\s*(?:(?:any|all|the|both)\\s+)*${LIST}`,
+  `\\ballergy\\s+(?:hai|hoon)\\s+(?:mujhe\\s+)?${LIST}(?=\\s+(?:se|ki|ka)\\b)`, // allergy hai moongfali se
+  `${LIST}[ -]free\\b`,
+  `${LIST}[ -](?:(?:se|ki|ka|ke|mujhe|bahut|bhi|khana|severe|strong)\\s+)*(?:allergy|problem)\\b${NOT_NEGATED}`, // moongfali se allergy hai
+  `${LIST}\\s+ke bina\\b`,
+  `${LIST}\\s+(?:(?:bilkul|bhi|kabhi|wala|allowed|ho|hai|to|kha\\w*|pee\\w*|dalna)\\s+)*(?:nahi|mat|na (?:ho|dalna)|mana|avoid)\\b(?!\\s+bhool)`, // anda nahi khata
+].map((p) => new RegExp(p, 'g'));
+
+// An allergy is too serious for sentence patterns: "allergic to fish and peanuts" must not lose the peanuts because fish is unknown.
+// So first the clear denials go, then every allergen in a sentence about an allergy counts, except foods the user plainly wants.
+const EXCEPT = /\b(?:no|not) allergy (?:to (?:anything|any \w+) )?(?:else )?(?:except|other than|apart from|besides|but)(?: for| to)? (?=@)/g;
+const DENIED = new RegExp([
+  `\\b(?:no|not|(?:don't|dont|do not) have(?: an?| any)?)(?: known)? @\\w+ allergy\\b`,
+  `\\b(?:(?:no|not)(?: known| really| actually)?|(?:don't|dont|do not) have(?: an?| any)) allergy (?:to|of|from) (?:any |all |the )*${LIST}`,
+  `${LIST} (?:(?:se|ki|ka|ke|mujhe|koi|bhi) )*allergy (?:hai )?(?:nahi|not)\\b`,
+].join('|'), 'g');
+const ABOUT_ALLERGY = /\ballergy\b|\bmakes? me(?:in)? (?:\w+ )?(?:sick|ill|unwell)\b|\banaphyla/;
+const WANTED = /\b(?:love|can (?:eat|have)) (?:some |an? |the )?@\w+|@\w+ (?:is |are |hai )?(?:fine|ok|okay|chalega)\b|@\w+ (?:fried )?(?:biryani|curry|rice|rolls?|fry|masala|noodles|manchurian|thali|paratha|upma|dosa|salad|chaat|brownie|cake|chikki|custard|tikka|bowl)\b/g;
+
+const HINDI_BUDGET = /(?<![\d:.,])(\d[\d,]{2,}|\d+(?=\s*rs)|(?<=₹\s*)\d+)\s*(?:rs\.?\s*)?(?:ke (?:andar|under|neeche|niche)|se (?:kam|neeche|niche|zyada (?:nahi|mat|na))|tak|max(?:imum)?|or less|ka budget|(?<=rs\.? )mein)(?!\w)/;
+const BUDGET = /(?<!\b(?:ke|not) )\b(?:under|below|within|less than|cheaper than|(?:not|no) more than|at most|up ?to|max(?:imum)?|budget(?: is| of| hai)?(?: around| about)?)\s*(?:₹|rs\.?|inr)?\s*(\d[\d,]+)(?![\d,]|\s*(?:min|km|star|hour|ghant|k?cal|g\b|gram|dish|item|plate|piece|people|person))/;
+const VEG = /\b(?:i am|i'm|im|we are|we're)\s+(?:(?:an?|all|both|pure|strict|strictly|totally)\s+)*veg(?:etarians?)?\b|\b(?:eat|want|need|have) only (?:pure )?veg(?:etarian)?\b|\bveg(?:etarian)? only\b|^(?:only |pure )?veg(?:etarian)?(?: food)?(?: please)?[.!]?$|\b(?:no|without|avoid|(?:don't|dont|do not|can't|cant|cannot|never) (?:eat|have|want)) (?:any )?nonveg\b|(?<!\bnot (?:an? )?)\bvegan\b|\bveg(?:etarian)? hoon\b|\bhum(?: log| sab)? (?:pure |shuddh )?veg(?:etarian)? hai\b|\bveg(?:etarian)? (?:hi )?khata\b(?! ho\b)|\bnonveg (?:bilkul |bhi )?nahi (?:khata|chahiye|chalega)\b/;
+
+/** Limits a user states in chat, in English or Hinglish. They add to the profile and can never loosen its diet or allergens. */
 export interface Limits { allergens: Allergen[]; diet?: Diet; budget?: number }
 
 export function statedLimits(text: string, before: Limits): Limits {
-  const t = text.toLowerCase();
+  const t = plain(text);
   const found = new Set(before.allergens);
-  for (const word of [...ALLERGENS, ...Object.keys(ALIASES)]) {
-    const w = word.replace('_', '[ _-]');
-    if (new RegExp(`\\b(no|without|avoid|(?<!not )allergic to|(?<!no )allergy to)\\s+(any\\s+|the\\s+)?${w}\\b|\\b${w}[ -](free|allergy)\\b`).test(t))
-      parseAllergens([word]).forEach((a) => found.add(a));
-  }
-  const diet = /\bjain\b/.test(t) ? 'jain' : /\b(i am|i'm|im|we are|we're)\s+(a\s+)?(pure\s+)?veg(etarian)?\b/.test(t) ? 'veg' : undefined;
-  const money = /\b(?:under|below|within|less than|max(?:imum)?|budget(?: is| of)?)\s*(?:₹|rs\.?|inr)?\s*(\d[\d,]*)(?![\d,]|\s*(?:min|km|star))/.exec(t);
+  const s = t.replace(/\s*[/+]\s*/g, ' or ');
+  // Someone allergic to paneer is allergic to dairy; someone who says "no paneer" only dislikes paneer.
+  const foods = /\ballergy\b/.test(t)
+    ? s.replace(whole('paneer|cheese|curd|dahi|ghee|makhan|malai|(?<!peanut )butter|पनीर|दही|घी|मक्खन|मलाई'), 'dairy').replace(whole('seafood|सीफूड'), 'shellfish') : s;
+  const marked = foods.replace(KNOWN_WORD, (w) => `@${w.replace(/[ -]/g, '_')}`) // "no @milk or @tree_nuts"
+    .replace(EXCEPT, 'allergy to ').replace(DENIED, ' ');
+  for (const pattern of AVOIDS) for (const [phrase] of marked.matchAll(pattern))
+    parseAllergens(phrase.match(/(?<=@)\w+/g)!).forEach((a) => found.add(a));
+  for (const sentence of marked.split(/[.!?;]+/)) if (ABOUT_ALLERGY.test(sentence))
+    parseAllergens(sentence.replace(WANTED, ' ').match(/(?<=@)\w+/g) ?? []).forEach((a) => found.add(a));
+  if (/(?<!\bnot (?:an? )?)\bvegan\b/.test(t)) found.add('dairy');
+  const diet = /(?<!\bnot (?:a )?)\bjain\b(?! nahi)/.test(t) ? 'jain' : VEG.test(t) ? 'veg' : undefined;
+  const sums = t.replace(/(\d+(?:\.\d+)?)\s?k\b/g, (_, n) => `${Math.round(n * 1000)}`); // under 1.5k
+  const money = HINDI_BUDGET.exec(sums) ?? BUDGET.exec(sums);
   return {
     allergens: [...found],
     diet: before.diet === 'jain' ? 'jain' : diet ?? before.diet,
