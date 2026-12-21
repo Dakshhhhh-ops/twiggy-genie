@@ -2,7 +2,7 @@ import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'no
 import { promisify } from 'node:util';
 import { z } from 'zod';
 import type { Db } from './db.ts';
-import { AppError, CITIES, DIETS, parseAllergens, type Diet } from './rules.ts';
+import { AppError, CITIES, DIETS, parseAllergens, type Diet, type Limits } from './rules.ts';
 
 const kdf = promisify(scrypt) as (pw: string, salt: string, len: number) => Promise<Buffer>;
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
@@ -10,6 +10,7 @@ const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 export interface User {
   id: string; email: string | null; address: string; city: string; lat: number; lng: number;
   diet: Diet; allergens: string[]; budget: number | null;
+  limits?: Limits; // stated in the current chat, on top of the profile
 }
 const COLS = 'id, email, address, city, lat, lng, diet, allergens, budget';
 

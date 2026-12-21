@@ -5,7 +5,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { createApp } from '../src/app.ts';
 import { openDb } from '../src/db.ts';
-import { blockedReason, orderStatus, parseAllergens, type Dish } from '../src/rules.ts';
+import { blockedReason, orderStatus, parseAllergens, statedLimits, type Dish } from '../src/rules.ts';
 
 const db = await openDb();
 const http = (await createApp(db)).listen(0);
@@ -138,4 +138,13 @@ test('sign up, log in and bad input', async () => {
   assert.deepEqual([me.city, me.diet, me.allergens], ['Bengaluru', 'jain', ['peanut', 'tree_nut']]);
   assert.equal(me.password_hash, undefined);
   assert.equal((await post('/api/eval/token', { diet: 'keto', city: 'Pune' })).status, 400);
+});
+
+test('limits stated in chat are read by code', () => {
+  const none = { allergens: [] };
+  const a = statedLimits("something spicy under ₹300 that arrives in 30 minutes, no peanuts, I'm vegetarian", none);
+  assert.deepEqual(a, { allergens: ['peanut'], diet: 'veg', budget: 300 });
+  assert.deepEqual(statedLimits('make it gluten-free', a).allergens, ['peanut', 'gluten']);
+  assert.equal(statedLimits('under 30 minutes please', none).budget, undefined);
+  assert.deepEqual(statedLimits('I am not allergic to nuts', none).allergens, []);
 });

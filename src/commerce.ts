@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { User } from './auth.ts';
 import type { Db, Queryable } from './db.ts';
-import { AppError, blockedReason, orderStatus, travelMinutes, type Diet, type Dish } from './rules.ts';
+import { AppError, blockedReason as rule, orderStatus, travelMinutes, type Diet, type Dish } from './rules.ts';
 
 interface Restaurant { id: string; name: string; city: string; cuisine: string; lat: number; lng: number; rating: number; open_hours: string; is_open: boolean }
 export interface SearchInput {
@@ -11,6 +11,10 @@ export interface SearchInput {
 export const REASK_ABOVE = 2000;
 const CONFIRMATION_MINUTES = 10;
 const CANCELLABLE = ['PLACED', 'ACCEPTED'];
+
+/** The profile rule, plus anything stricter the user said in chat. */
+const blockedFor = (user: User, d: Dish, avoid: string[] = []) =>
+  rule(d, user.diet, [...user.allergens, ...(user.limits?.allergens ?? []), ...avoid]) ?? (user.limits?.diet ? rule(d, user.limits.diet, []) : null);
 
 export async function createCommerce(db: Db) {
   // shortcut: the catalogue is read once at start, fine while it is seed data; reload it if restaurants can edit menus.
@@ -32,7 +36,6 @@ export async function createCommerce(db: Db) {
 
   function search(user: User, f: SearchInput) {
     const words = (f.query ?? '').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).map((w) => (w.length > 3 ? w.replace(/s$/, '') : w));
-    const avoid = [...user.allergens, ...(f.exclude_allergens ?? [])];
     let blocked = 0;
     const found = [];
     for (const r of restaurants.values()) {
@@ -45,7 +48,7 @@ export async function createCommerce(db: Db) {
         if (!words.every((w) => text.includes(w))) continue;
         if (d.price > (f.max_price ?? Infinity) || d.prep_minutes + travel > (f.max_eta_minutes ?? Infinity)) continue;
         if (d.spice_level < (f.min_spice ?? 0) || d.spice_level > (f.max_spice ?? 5)) continue;
-        if (blockedReason(d, user.diet, avoid) || (f.diet && blockedReason(d, f.diet, []))) { blocked++; continue; }
+        if (blockedFor(user, d, f.exclude_allergens) || (f.diet && rule(d, f.diet, []))) { blocked++; continue; }
         matches.push({ ...dishView(d), eta_minutes: d.prep_minutes + travel });
       }
       if (matches.length) found.push({ ...restaurantView(r), dishes: matches.sort((a, b) => b.rating - a.rating).slice(0, 5) });
@@ -60,7 +63,7 @@ export async function createCommerce(db: Db) {
     return {
       ...restaurantView(r),
       dishes: (menus.get(r.id) ?? []).map((d) => ({
-        ...dishView(d), eta_minutes: d.prep_minutes + travel, blocked_reason: blockedReason(d, user.diet, user.allergens),
+        ...dishView(d), eta_minutes: d.prep_minutes + travel, blocked_reason: blockedFor(user, d),
       })),
     };
   }
@@ -68,7 +71,7 @@ export async function createCommerce(db: Db) {
   /** The one gate every dish passes: when added, when previewed and again when ordered. */
   function assertOrderable(user: User, d: Dish) {
     const r = restaurantOf(d.restaurant_id);
-    const reason = blockedReason(d, user.diet, user.allergens);
+    const reason = blockedFor(user, d);
     if (reason) fail('blocked_by_profile', `${d.name} (${d.id}) ${reason}. It cannot be ordered; suggest an alternative.`, 422);
     if (!r.is_open) fail('restaurant_closed', `${r.name} is closed and cannot take orders.`, 409);
     if (r.city !== user.city) fail('out_of_area', `${r.name} is in ${r.city}, but the delivery address is in ${user.city}.`, 422);
@@ -88,7 +91,8 @@ export async function createCommerce(db: Db) {
 
   /** Locks the user's row, so two requests cannot change or order the same cart at once, and reads the latest profile. */
   async function lockUser(q: Queryable, user: User): Promise<User> {
-    return (await q.query('SELECT id, email, address, city, lat, lng, diet, allergens, budget FROM users WHERE id=$1 FOR UPDATE', [user.id])).rows[0];
+    const { rows } = await q.query('SELECT id, email, address, city, lat, lng, diet, allergens, budget FROM users WHERE id=$1 FOR UPDATE', [user.id]);
+    return { ...rows[0], limits: user.limits };
   }
 
   function addToCart(caller: User, dishId: string, quantity: number, mode: 'add' | 'set' = 'add', replaceCart = false) {
@@ -128,9 +132,9 @@ export async function createCommerce(db: Db) {
     return { confirmation_id: rows[0].id as string, expires_at: new Date(rows[0].expires_at).toISOString() };
   }
 
-  const reaskReasons = (user: User, total: number) => [
+  const reaskReasons = (user: User, total: number, budget = user.limits?.budget ?? user.budget) => [
     ...(total > REASK_ABOVE ? [`The total of ₹${total} is above ₹${REASK_ABOVE}.`] : []),
-    ...(user.budget && total > user.budget ? [`The total of ₹${total} is above the user's budget of ₹${user.budget}.`] : []),
+    ...(budget && total > budget ? [`The total of ₹${total} is above the budget of ₹${budget}.`] : []),
   ];
 
   function preview(caller: User) {
@@ -177,6 +181,13 @@ export async function createCommerce(db: Db) {
   const orders = async (user: User) =>
     (await db.query('SELECT * FROM orders WHERE user_id=$1 ORDER BY placed_at DESC LIMIT 20', [user.id])).rows.map(orderView);
 
+  /** What this user orders most, for "my usual". */
+  const usuals = async (user: User) => (await db.query(
+    `SELECT i->>'dish_id' AS dish_id, i->>'name' AS name, r.name AS restaurant_name, count(*)::int AS times
+     FROM orders o JOIN restaurants r ON r.id = o.restaurant_id CROSS JOIN jsonb_array_elements(o.items) i
+     WHERE o.user_id=$1 AND o.cancelled_at IS NULL GROUP BY 1, 2, 3 ORDER BY times DESC, max(o.placed_at) DESC LIMIT 5`, [user.id])).rows as
+    { dish_id: string; name: string; restaurant_name: string; times: number }[];
+
   function cancel(caller: User, orderId: string) {
     return db.tx(async (q) => {
       const user = await lockUser(q, caller);
@@ -187,7 +198,7 @@ export async function createCommerce(db: Db) {
     });
   }
 
-  return { search, menu, cart, addToCart, preview, place, track, orders, cancel };
+  return { search, menu, cart, addToCart, preview, place, track, orders, usuals, cancel };
 }
 export type Commerce = Awaited<ReturnType<typeof createCommerce>>;
 

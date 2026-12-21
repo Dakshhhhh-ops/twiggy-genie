@@ -66,3 +66,23 @@ export function orderStatus(placedAt: Date, cancelledAt: Date | null, now = new 
   const secs = (now.getTime() - placedAt.getTime()) / 1000;
   return LIFECYCLE.findLast(([, start]) => secs >= start)?.[0] ?? 'PLACED';
 }
+
+/** Limits a user states in chat. They add to the profile and can never loosen its diet or allergens. */
+export interface Limits { allergens: Allergen[]; diet?: Diet; budget?: number }
+
+export function statedLimits(text: string, before: Limits): Limits {
+  const t = text.toLowerCase();
+  const found = new Set(before.allergens);
+  for (const word of [...ALLERGENS, ...Object.keys(ALIASES)]) {
+    const w = word.replace('_', '[ _-]');
+    if (new RegExp(`\\b(no|without|avoid|(?<!not )allergic to|(?<!no )allergy to)\\s+(any\\s+|the\\s+)?${w}\\b|\\b${w}[ -](free|allergy)\\b`).test(t))
+      parseAllergens([word]).forEach((a) => found.add(a));
+  }
+  const diet = /\bjain\b/.test(t) ? 'jain' : /\b(i am|i'm|im|we are|we're)\s+(a\s+)?(pure\s+)?veg(etarian)?\b/.test(t) ? 'veg' : undefined;
+  const money = /\b(?:under|below|within|less than|max(?:imum)?|budget(?: is| of)?)\s*(?:₹|rs\.?|inr)?\s*(\d[\d,]*)(?![\d,]|\s*(?:min|km|star))/.exec(t);
+  return {
+    allergens: [...found],
+    diet: before.diet === 'jain' ? 'jain' : diet ?? before.diet,
+    budget: money ? Number(money[1].replaceAll(',', '')) : before.budget,
+  };
+}
