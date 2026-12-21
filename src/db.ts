@@ -44,7 +44,7 @@ CREATE TABLE IF NOT EXISTS tables (
   order_id uuid REFERENCES orders, expires_at timestamptz NOT NULL);
 CREATE TABLE IF NOT EXISTS diners (
   id uuid PRIMARY KEY, code text NOT NULL REFERENCES tables ON DELETE CASCADE, key_hash text, name text NOT NULL,
-  diet text NOT NULL, allergens jsonb NOT NULL, budget int, craving text NOT NULL, joined_at timestamptz NOT NULL DEFAULT now());
+  diet text NOT NULL, allergens jsonb NOT NULL, budget int, craving text NOT NULL, avoid jsonb NOT NULL DEFAULT '[]', foods jsonb NOT NULL DEFAULT '{}', joined_at timestamptz NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS hits (key text PRIMARY KEY, n int NOT NULL, resets_at timestamptz NOT NULL);
 CREATE INDEX IF NOT EXISTS orders_by_user ON orders (user_id, placed_at DESC);
 CREATE INDEX IF NOT EXISTS approvals_by_user ON approvals (user_id, created_at DESC);`;

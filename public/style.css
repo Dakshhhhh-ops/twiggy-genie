@@ -155,3 +155,9 @@ aside p { margin: 2px 0 0; color: var(--muted); }
 #seat h2 { margin: 0; }
 #seat select { padding-inline: 8px 2px; }
 #seat .primary { padding-block: 12px; }
+#foods { border: 2px solid var(--ink); border-radius: 12px; padding: 12px 14px; }
+#foods legend { font-weight: 600; padding: 0 4px; }
+.food { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; padding: 6px 0; }
+.food b { min-width: 6em; }
+.food label { display: flex; align-items: center; gap: 6px; font-weight: 400; }
+.food input { width: auto; margin: 0; accent-color: var(--green); }

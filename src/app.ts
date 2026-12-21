@@ -36,7 +36,7 @@ export async function createApp(db: Db, llm: Llm = createLlm()) {
   /** Who is calling. An assistant's token is good for /mcp only, or it could approve its own orders. */
   async function me(req: Request) {
     const user = await userFromHeader(db, req.headers.authorization);
-    if (user.token!.scope === 'assistant' && req.path !== '/mcp') throw new AppError('insufficient_scope', 'An assistant token works only on /mcp.', 403);
+    if (user.token!.scope === 'assistant' && req.path.toLowerCase().replace(/\/$/, '') !== '/mcp') throw new AppError('insufficient_scope', 'An assistant token works only on /mcp.', 403);
     return user;
   }
   /** A person signed in on our page: the only one who may approve orders, connect assistants or change the setting. */
@@ -120,10 +120,11 @@ export async function createApp(db: Db, llm: Llm = createLlm()) {
     res.json(await shop.tables.sit(req.params.code, await who(req), DinerInput.parse(req.body)));
   });
   app.delete('/api/tables/:code/people/:id', async (req, res) => {
+    await limit(`look:${req.ip}`, 300, 10);
     await shop.tables.leave(req.params.code, await who(req), req.params.id);
     res.status(204).end();
   });
-  app.post('/api/tables/:code/preview', async (req, res) => { res.json(await shop.preview(await me(req), req.params.code)); });
+  app.post('/api/tables/:code/preview', async (req, res) => { await limit(`look:${req.ip}`, 300, 10); res.json(await shop.preview(await me(req), req.params.code)); });
   app.get('/api/tables/:code/events', async (req, res) => {
     await limit(`look:${req.ip}`, 300, 10);
     const person = await who(req);
@@ -236,7 +237,7 @@ export async function createApp(db: Db, llm: Llm = createLlm()) {
     if (err instanceof AppError) {
       if (err.status === 401) res.set('WWW-Authenticate', 'Bearer');
       if (err.code === 'insufficient_scope') res.set('WWW-Authenticate', 'Bearer error="insufficient_scope", scope="web"');
-      return void res.status(err.status).json({ error: err.code, message: err.message });
+      return void res.status(err.status).json({ error: err.code, message: err.message, ...('foods' in err && { foods: err.foods }) });
     }
     if (err instanceof z.ZodError) return void res.status(400).json({ error: 'bad_request', message: z.prettifyError(err) });
     if (['22021', '22P05'].includes(err?.code)) return void res.status(400).json({ error: 'bad_request', message: 'The text contains a character that cannot be stored.' });

@@ -385,7 +385,8 @@ test('a plain HTTP client can use /mcp, and database errors stay private', async
   const { token } = await mcp({});
   const rpc = async (name: string, args: object) => (await post('/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }, token)).json() as any;
   assert.ok((await rpc('view_cart', {})).result.structuredContent);
-  assert.match(JSON.stringify(await rpc('place_order', { confirmation_id: '\u0000' })), /Something went wrong/);
+  assert.match(JSON.stringify(await rpc('cancel_order', { order_id: '\u0000' })), /Something went wrong/);
+  assert.match(JSON.stringify(await rpc('place_order', { confirmation_id: '\u0000' })), /invalid_confirmation/, 'checked before the database sees it');
   assert.equal((await post('/api/signup', { email: 'nul@example.com', password: 'long enough 1', diet: 'veg', allergens: [], city: 'Pune', address: 'Flat 1\0 road' })).status, 400);
 });
 

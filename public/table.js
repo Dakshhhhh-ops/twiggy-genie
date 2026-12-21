@@ -13,7 +13,9 @@ async function api(path, { method = 'GET', body } = {}) {
   const res = await fetch(path, { method, body: body && JSON.stringify(body), headers: {
     ...(body && { 'content-type': 'application/json' }), ...(token && !key && { authorization: `Bearer ${token}` }), ...(key && { 'x-table-key': key }) } });
   if (res.ok) return res;
-  throw new Error((await res.json().catch(() => ({}))).message ?? 'Twiggy could not be reached. Please try again.');
+  if (res.status === 401 && token && !key) { localStorage.removeItem('token'); location.reload(); } // an old login must not stop someone joining as a guest
+  const data = await res.json().catch(() => ({}));
+  throw Object.assign(new Error(data.message ?? 'Twiggy could not be reached. Please try again.'), data);
 }
 const url = `/api/tables/${encodeURIComponent(code)}`;
 const people = (n) => (n === 1 ? '1 person' : `${n} people`);
@@ -25,11 +27,11 @@ function show(t) {
   $('share').hidden = !!t.order;
   if (changed) asking = null; // someone changed something, so the old question no longer counts
   if (!editing && changed) fillSeat(t);
-  $('seat').hidden = !!t.order;
+  $('seat').hidden = !!t.order || !!t.closed;
   const plan = t.plan, order = t.order;
   const rows = (order?.items ?? plan?.picks ?? t.people.map((p) => ({ for: p.name, diner_id: p.id })));
   $('plan').replaceChildren(
-    el('h1', { textContent: order ? `${order.restaurant_name} is on it` : plan ? plan.restaurant_name : t.problem ? 'Nothing works yet' : `A table for ${t.people.length + 1}` }),
+    el('h1', { textContent: t.closed ? 'This table has ordered' : order ? `${order.restaurant_name} is on it` : plan ? plan.restaurant_name : t.problem ? 'Nothing works yet' : `A table for ${t.people.length + 1}` }),
     el('p', { className: 'lead', textContent: order ? `${STAGES[order.status]}. ₹${order.total} in all.`
       : plan ? `Safe for all ${t.people.length} of you. ${plan.cuisine}, about ${plan.eta_minutes} minutes.`
       : t.problem ? t.problem.reason : 'Say what you eat, and Genie finds one restaurant that is safe for everyone.' }),
@@ -99,13 +101,27 @@ $('seat').addEventListener('submit', async (e) => {
   const f = new FormData(e.target);
   $('seat-error').textContent = '';
   try {
-    const r = await (await api(`${url}/me`, { method: 'PUT', body: { name: f.get('name'), craving: f.get('craving'), diet: f.get('diet'), budget: Number(f.get('budget')) || null, allergens: f.getAll('allergens') } })).json();
+    const foods = Object.fromEntries([...f].filter(([k]) => k.startsWith('food:')).map(([k, v]) => [k.slice(5), v]));
+    const body = { name: f.get('name'), craving: f.get('craving'), diet: f.get('diet'), budget: Number(f.get('budget')) || null, allergens: f.getAll('allergens'), foods };
+    const r = await (await api(`${url}/me`, { method: 'PUT', body })).json();
+    $('foods').hidden = true;
     if (r.key) localStorage.setItem(`table-${code}`, key = r.key);
     editing = false;
     show(await (await api(url)).json());
     $('plan').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
-  } catch (err) { $('seat-error').textContent = err.message; }
+  } catch (err) {
+    if (err.error === 'check_foods') return askFoods(err.foods);
+    $('seat-error').textContent = err.message;
+  }
 });
+/** A wish is free text, so the server asks instead of guessing: "peanuts could kill me" and "peanut chikki" both name peanut. */
+function askFoods(words) {
+  const choice = (word, value, text) => el('label', {}, el('input', { type: 'radio', name: `food:${word}`, value, required: true }), ` ${text}`);
+  $('food-list').append(...words.filter((w) => !document.querySelector(`[name="food:${w}"]`)).map((w) =>
+    el('div', { className: 'food' }, el('b', { textContent: w }), choice(w, 'want', 'I want it'), choice(w, 'avoid', 'Keep it away from me'))));
+  $('foods').hidden = false;
+  document.querySelector('#food-list input:not(:checked)')?.focus();
+}
 $('share').addEventListener('click', async () => {
   const link = { title: 'Eat together', text: 'Join my table and say what you eat:', url: location.href };
   if (navigator.share) return navigator.share(link).catch(() => {});

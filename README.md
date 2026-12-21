@@ -51,7 +51,7 @@ Use the token as `Authorization: Bearer <token>` on `/mcp` (Streamable HTTP). To
 
 - A dish with the user's allergen, or outside their diet, cannot enter the cart. It is checked again at preview and at order time.
 - `place_order` needs a confirmation id that is unused, under 10 minutes old, and made for this user and this exact cart.
-- Above ₹2,000, or above the user's budget, the first yes only returns a second confirmation id. Nothing is ordered until that one is used.
+- Above ₹2,000, or above the user's budget, the first yes only returns a second confirmation id. Nothing is ordered until that one is used. A group order asks twice above ₹2,000; its bill limit is a hard limit instead.
 - Restaurant descriptions are never sent to a client or a model, because some contain prompt injections.
 - `is_open: false` restaurants cannot take orders. `open_hours` is shown but not enforced.
 - ETA is prep time plus travel: straight-line distance x 1.3, at 25 km/h. Addresses without coordinates use the city centre.

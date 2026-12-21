@@ -5,7 +5,7 @@
 // What "best" means, in order: 1. the least happy person is as happy as possible  2. the total happiness is highest  3. the bill is lowest.
 import { blockedReason, type Diet, type Dish } from './rules.ts';
 
-export interface Diner { id: string; name: string; diet: Diet; allergens: string[]; budget: number | null; craving: string }
+export interface Diner { id: string; name: string; diet: Diet; allergens: string[]; budget: number | null; craving: string; avoid?: string[] }
 export interface Pick { dish: Dish; score: number }
 export interface Place<R> { restaurant: R; menu: Dish[]; eta: (d: Dish) => number }
 export interface Plan<R> { restaurant: R; picks: Pick[]; total: number; lowest: number; happiness: number; eta: number }
@@ -51,7 +51,8 @@ export function choose(options: Pick[][], cap = Infinity): { picks: Pick[]; tota
   return { picks, total: end.total, lowest: Math.min(...picks.map((p) => p.score)), happiness: end.happiness };
 }
 
-const safe = (menu: Dish[], who: Diner) => menu.filter((d) => !blockedReason(d, who.diet, who.allergens));
+export const avoids = (d: Dish, who: Diner) => !!who.avoid?.some((w) => d.name.toLowerCase().includes(w));
+const safe = (menu: Dish[], who: Diner) => menu.filter((d) => !blockedReason(d, who.diet, who.allergens) && !avoids(d, who));
 const fits = (menu: Dish[], who: Diner) => safe(menu, who).filter((d) => d.price <= (who.budget ?? Infinity));
 
 export interface Report<R> {

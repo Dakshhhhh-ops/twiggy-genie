@@ -127,7 +127,7 @@ export function buildMcpServer(shop: ToolShop, user: User, options: { groups?: b
   if (options.groups) {
     server.registerTool('start_group_order', {
       description: 'Open a table that friends join by link, each with their own diet, allergies and budget. Use it when people want to choose for themselves.',
-      inputSchema: { cap: z.number().int().positive().optional().describe('Limit for the whole bill, in rupees, only if the user said one') },
+      inputSchema: { cap: z.number().int().positive().max(100_000).optional().describe('Limit for the whole bill, in rupees, only if the user said one') },
       annotations: { destructiveHint: false, openWorldHint: false },
     }, (a) => reply(() => shop.tables.open(user, a.cap ?? null)));
     server.registerTool('group_plan', {

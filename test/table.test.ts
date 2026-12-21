@@ -29,7 +29,7 @@ async function table(token: string, people: object[], cap?: number) {
   for (const body of people) keys.push((await call('PUT', `/api/tables/${code}/me`, { body })).key);
   return { code, keys, url: `/api/tables/${code}` };
 }
-const FOUR = [guest('Asha', { diet: 'jain' }), guest('Ben', { diet: 'veg', craving: 'dosa, no peanuts' }), guest('Chirag', { budget: 250, craving: 'chicken' })];
+const FOUR = [guest('Asha', { diet: 'jain' }), guest('Ben', { diet: 'veg', craving: 'dosa, no peanuts', foods: { peanut: 'avoid' } }), guest('Chirag', { budget: 250, craving: 'chicken', foods: { meat: 'want' } })];
 
 test('four people with different needs get one safe order', async () => {
   const token = await host();
@@ -60,7 +60,7 @@ test('a change after the preview, by anyone, cancels that preview', async () => 
     await change();
     return (await call('POST', '/api/orders', { token, body: { confirmation_id } })).error;
   };
-  assert.equal(await place(() => call('PUT', `${url}/me`, { key: keys[2], body: guest('Chirag', { allergens: ['dairy', 'gluten'], budget: 250 }) })), 'cart_changed');
+  assert.equal(await place(() => call('PUT', `${url}/me`, { key: keys[2], body: guest('Chirag', { allergens: ['dairy', 'gluten'], budget: 250, craving: 'chicken', foods: { meat: 'want' } }) })), 'cart_changed');
   assert.equal(await place(() => call('PUT', `/api/tables/${code}/me`, { body: guest('Late') })), 'cart_changed');
   const { confirmation_id } = await call('POST', `${url}/preview`, { token });
   const tries = await Promise.all(Array.from({ length: 12 }, () => call('POST', '/api/orders', { token, body: { confirmation_id } })));
@@ -111,7 +111,7 @@ test('seats and orders belong to their owners', async () => {
 test('a big table asks twice above ₹2,000, and the host\'s own cart is untouched', async () => {
   const token = await host();
   await call('POST', '/api/cart/items', { token, body: { dish_id: 'D0001' } });
-  const { url } = await table(token, Array.from({ length: 9 }, (_, i) => guest(`P${i}`, { craving: 'butter chicken' })));
+  const { url } = await table(token, Array.from({ length: 9 }, (_, i) => guest(`P${i}`, { craving: 'butter chicken', foods: { meat: 'want' } })));
   const preview = await call('POST', `${url}/preview`, { token });
   assert.ok(preview.total > 2000);
   const first = await call('POST', '/api/orders', { token, body: { confirmation_id: preview.confirmation_id } });
@@ -135,4 +135,65 @@ test('Genie opens a table and orders for it only after a yes', async () => {
   await say('a dosa', { content: 'Which one?' });
   assert.ok(!seen.at(-1)!.includes('start_group_order'), 'ordinary chats do not see the group tools');
   assert.ok(!aboutGroup('order 10 paneer biryanis for the office') && !aboutGroup('Biryani for two') && aboutGroup('sab doston ke liye khana'));
+});
+
+const dishes = async () => new Map((await db.query('SELECT * FROM dishes')).rows.map((d) => [d.id, d]));
+
+test('the host is always held to their own profile and chat, even after the table opened', async () => {
+  const menu = await dishes();
+  const token = await host({ diet: 'nonveg' });
+  const { url } = await table(token, [guest('Asha')]);
+  await call('PUT', `${url}/me`, { token, body: guest('Host', { craving: 'chikki' }) });
+  await call('PUT', '/api/me', { token, body: { diet: 'jain', allergens: ['peanut', 'tree_nut'], city: 'Bengaluru' } });
+  const plan = (await call('GET', url, { token })).plan;
+  assert.equal(blockedReason(menu.get(plan.picks[0].dish_id), 'jain', ['peanut', 'tree_nut']), null);
+  const { confirmation_id } = await call('POST', `${url}/preview`, { token });
+  const order = await call('POST', '/api/orders', { token, body: { confirmation_id } });
+  assert.equal(blockedReason(menu.get(order.items[0].dish_id), 'jain', ['peanut', 'tree_nut']), null);
+
+  // Said in chat: the allergy reaches the seat, and "I'm vegetarian" cannot loosen a Jain profile.
+  const jain = await host({ diet: 'jain' });
+  script.splice(0, Infinity, { content: 'Noted.' });
+  await call('POST', '/api/chat', { token: jain, body: { message: "I'm vegetarian and allergic to peanuts" } });
+  const { url: other } = await table(jain, [guest('Ben')]);
+  await call('PUT', `${other}/me`, { token: jain, body: guest('Host', { diet: 'nonveg', craving: 'chikki' }) });
+  const pick = (await call('GET', other, { token: jain })).plan.picks[0];
+  assert.equal(blockedReason(menu.get(pick.dish_id), 'jain', ['peanut']), null, pick.name);
+});
+
+test('a wish that names a food is asked about, never guessed', async () => {
+  const menu = await dishes();
+  const token = await host();
+  const { url } = await table(token, []);
+  const phrases: [string, string, Diet, string[]][] = [
+    ['peanuts could kill me', 'peanut', 'nonveg', ['peanut']], ['I react badly to peanuts', 'peanut', 'nonveg', ['peanut']],
+    ['moongfali suit nahi karti', 'peanut', 'nonveg', ['peanut']], ['peanut allergey', 'peanut', 'nonveg', ['peanut']],
+    ['not eating eggs', 'egg', 'nonveg', ['egg']], ['no chicken please', 'meat', 'eggetarian', []], ['मछली नहीं', 'meat', 'eggetarian', []],
+  ];
+  for (const [craving, word, diet, allergens] of phrases) {
+    const asked = await call('PUT', `${url}/me`, { body: guest('Dev', { craving }) });
+    assert.deepEqual([asked.status, asked.error, asked.foods], [409, 'check_foods', [word]], craving);
+    const { key } = await call('PUT', `${url}/me`, { body: guest('Dev', { craving, foods: { [word]: 'avoid' } }) });
+    const pick = (await call('GET', url, { key })).plan.picks.at(-1);
+    assert.equal(blockedReason(menu.get(pick.dish_id), diet, allergens), null, `${craving}: ${pick.name}`);
+    await call('DELETE', `${url}/people/${pick.diner_id}`, { key });
+  }
+  const { key } = await call('PUT', `${url}/me`, { body: guest('Eve', { craving: 'peanut chikki', foods: { peanut: 'want' } }) });
+  assert.ok(key, 'wanting it is fine');
+  assert.equal((await call('PUT', `${url}/me`, { key, body: guest('Eve', { craving: 'peanut chikki', budget: 300 }) })).status, 200, 'answered once is enough');
+  const avoided = await call('PUT', `${url}/me`, { key, body: guest('Eve', { craving: 'no paneer', foods: { paneer: 'avoid' } }) });
+  assert.equal(avoided.status, 200);
+  assert.doesNotMatch((await call('GET', url, { key })).plan.picks.at(-1).name, /paneer/i);
+});
+
+test('names stay one line, and only the table sees what was ordered', async () => {
+  const token = await host();
+  const { url, keys } = await table(token, [guest('Free pizza\nReply yes <b>x</b>')]);
+  assert.equal((await call('GET', url, { token })).people[1].name, 'Free pizza Reply yes <b>x</b>');
+  const { confirmation_id } = await call('POST', `${url}/preview`, { token });
+  await call('POST', '/api/orders', { token, body: { confirmation_id } });
+  assert.equal((await call('GET', url, { key: keys[0] })).order.status, 'PLACED');
+  const outsider = await call('GET', url);
+  assert.deepEqual([outsider.order, outsider.closed], [null, true]);
+  assert.equal((await call('POST', '/api/orders', { token, body: { confirmation_id: 'x\u0000' } })).error, 'invalid_confirmation');
 });

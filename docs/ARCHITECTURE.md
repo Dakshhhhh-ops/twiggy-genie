@@ -64,7 +64,8 @@ The model usually searches first; that step is left out here. The second yes is 
 | `approvals` | An assistant's order that waits for the user: what they are shown, and how it ended |
 | `orders` | Copy of the items, prices and address, plus placed and cancelled times |
 | `chats` | Messages, the waiting confirmation id, limits stated in chat |
-| `tables`, `diners` | A group order: host, limit for the bill, version, and each person's diet, allergens, budget and wish |
+| `tables`, `diners` | A group order: host, limit for the bill, version, and each person's diet, allergens, budget, wish and foods to keep away |
+| `confirmations.table_code` | Set when a confirmation is for a group order, so `place` re-solves that table instead of reading a cart |
 | `hits` | Rate-limit counters, shared by all server instances |
 
 **Why a confirmation stores a snapshot.** It holds the dishes, quantities, prices, total, address and budget at the time of the preview. `place_order` builds the same text from the current cart and compares them. If they differ, nothing is ordered. A bare "confirmed" flag could approve a cart that changed afterwards.
@@ -120,15 +121,19 @@ The host shares a link. Each friend opens it on their own phone, without an acco
 
 Happiness is 0 to 100: half for matching the wish, half for the rating. Diet and allergies are not part of the score. A dish that breaks them is removed before scoring, and `blockedReason` runs again on every dish when the order is placed.
 
+**The wish never decides what is safe.** An early version read allergies out of the wish with the same patterns as the chat. An independent test agent then found 69 of 209 phrasings it missed, such as "peanuts could kill me", and worse, the solver read the word "peanuts" as a craving and picked a peanut dish. Now, when a wish names a food we can check (an allergen, meat, fish, egg or paneer, in English or Hindi), the page asks "I want it" or "Keep it away" for each one, and nothing is saved until every one is answered. Safety comes only from the boxes and those answers.
+
+**The host's seat follows the host.** Every time the table is read, the host's seat is made at least as strict as the host's profile and the limits they stated in chat, so a change after the table opened still counts.
+
 **How it stays exact and fast.** First the solver finds the highest happiness that everyone can reach at once within the limit. Then it adds one person at a time and keeps only the pairs of cost and happiness that no other pair beats on both (a Pareto front). That list has at most 100 entries per person seated, however many meals exist. It takes a few milliseconds.
 
 A greedy choice, giving each person their best affordable dish in turn, is simpler but wrong: an early expensive dish can leave the last person with nothing. A test compares the solver with trying every meal on 400 random tables.
 
 **When nothing works**, `explain` drops one limit at a time to find a smallest set that clashes, then finds the lowest amount that makes a plan possible. It never suggests changing a diet or an allergy.
 
-**Privacy.** Everyone sees who gets which dish. Diets, allergies and budgets are sent only to their owner. "Raise your budget to ₹100" goes to that person; the others only see that the table is waiting for them, so they do learn that a budget is the reason.
+**Privacy.** Everyone at the table sees who gets which dish. Diets, allergies and budgets are sent only to their owner, and only people at the table see the order. "Raise your budget to ₹100" goes to that person; the others only see that the table is waiting for them. This is not strong privacy: by changing their own wish and watching which dish someone gets and how many restaurants are left out, a guest can guess part of another person's needs. The test agent showed this. Real privacy would need the plan shown to each person alone.
 
-**Ordering.** Only the host can order. The usual confirmation applies, with the people at the table included in the snapshot. If anyone changes something after the preview so that the plan changes, the old confirmation orders nothing.
+**Ordering.** Only the host can order. The usual confirmation applies, with the people at the table included in the snapshot. If anyone changes something after the preview so that the plan changes, the old confirmation orders nothing. A group order asks twice only above ₹2,000: the host's own budget is for their own meals, and the bill limit is already a hard limit for the solver.
 
 | Choice | Cost |
 |---|---|

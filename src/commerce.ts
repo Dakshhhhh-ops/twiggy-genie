@@ -214,6 +214,7 @@ export async function createCommerce(db: Db) {
 
   /** The rules a confirmation id must pass. The caller holds the user's lock, so it cannot be spent twice. */
   async function confirmed(q: Queryable, user: User, confirmationId: string) {
+    if (!/^[0-9a-f-]{36}$/i.test(confirmationId)) fail('invalid_confirmation', 'This confirmation id is unknown, used or expired. Call preview_order and ask the user again.', 409);
     const { rows } = await q.query(
       'SELECT snapshot, step, table_code FROM confirmations WHERE id::text=$1 AND user_id=$2 AND NOT used AND expires_at > now()', [confirmationId, user.id]);
     if (!rows[0]) fail('invalid_confirmation', 'This confirmation id is unknown, used or expired. Call preview_order and ask the user again.', 409);

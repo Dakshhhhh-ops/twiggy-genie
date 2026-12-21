@@ -5,13 +5,40 @@ import { z } from 'zod';
 import { ProfileInput, type User } from './auth.ts';
 import type { Restaurant } from './commerce.ts';
 import type { Db, Queryable } from './db.ts';
-import { AppError, blockedReason, orderStatus, parseAllergens, statedLimits, travelMinutes, type Dish } from './rules.ts';
-import { explain, solve, type Diner } from './solve.ts';
+import { plain, whole } from './hinglish.ts';
+import { AppError, blockedReason, orderStatus, parseAllergens, travelMinutes, type Allergen, type Diet, type Dish } from './rules.ts';
+import { avoids, explain, solve, type Diner } from './solve.ts';
 
 const MAX_DINERS = 10;
 export const DinerInput = ProfileInput.pick({ diet: true, allergens: true, budget: true }).extend({
-  name: z.string().trim().min(1).max(40), craving: z.string().trim().max(100).default(''),
+  // One line of plain text: a name is shown to everyone and quoted in Genie's question.
+  name: z.string().transform((s) => s.replace(/[\p{C}\s]+/gu, ' ').trim()).pipe(z.string().min(1).max(40)),
+  craving: z.string().trim().max(100).default(''),
+  /** The person's answer for each food their wish names: do they want it, or must it be kept away? */
+  foods: z.record(z.string().max(30), z.enum(['want', 'avoid'])).default({}),
 });
+
+/**
+ * Foods we can check that a wish may name. A wish is free text, and no parser understands every way of saying
+ * "peanuts could kill me". So a wish never changes what is safe by itself: each food it names is asked about once.
+ * "avoid" adds the allergen, makes the diet stricter, or keeps dishes with that word in their name away.
+ */
+const FOODS: [word: string, spellings: string, avoid: { allergen?: Allergen; diet?: Diet; name?: string }][] = [
+  ['peanut', 'peanuts?|groundnuts?', { allergen: 'peanut' }], ['nuts', '(?<!tree )nuts?', { allergen: 'tree_nut', name: 'nut' }],
+  ['tree nut', 'tree nuts?|cashews?|almonds?|walnuts?|pistachios?', { allergen: 'tree_nut' }],
+  ['milk', 'milk|dairy|lactose', { allergen: 'dairy' }], ['gluten', 'gluten|wheat', { allergen: 'gluten' }],
+  ['soy', 'soy|soya|tofu', { allergen: 'soy' }], ['egg', 'eggs?|egg free|omelett?e', { allergen: 'egg' }],
+  ['shellfish', 'shellfish|prawns?|shrimps?|crabs?|seafood', { allergen: 'shellfish', name: 'fish' }],
+  ['meat', 'nonveg|chicken|chikan|murg[ha]?|mutton|lamb|beef|pork|keema|fish|machh?l[ie]|मुर्गा|मुर्गी|चिकन|मछली', { diet: 'eggetarian' }],
+  ['paneer', 'paneer|cheese', { name: 'paneer' }],
+];
+const FOOD_WORDS = FOODS.map(([word, spellings, avoid]) => ({ word, avoid, find: whole(spellings) }));
+/** The foods a wish names, in Hindi or English. */
+// search(), not test(): a pattern with the g flag remembers where it stopped, and the next wish would be read from there.
+export const namedFoods = (craving: string) => FOOD_WORDS.filter(({ find }) => plain(craving).search(find) >= 0).map(({ word }) => word);
+
+const RANK: Diet[] = ['nonveg', 'eggetarian', 'veg', 'jain'];
+const stricter = (a: Diet, b?: Diet): Diet => (b && RANK.indexOf(b) > RANK.indexOf(a) ? b : a);
 export type Who = { user?: User; key?: string }; // the host signs in; a guest has the key they got when joining
 const sha = (key: string) => createHash('sha256').update(key).digest('hex');
 const LETTERS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; // no I, L, O, 0 or 1
@@ -21,7 +48,12 @@ export function createTables(db: Db, restaurants: Map<string, Restaurant>, menus
   async function load(code: string, q: Queryable, lock = false) {
     const { rows } = await q.query(`SELECT * FROM tables WHERE code=$1 AND expires_at > now()${lock ? ' FOR UPDATE' : ''}`, [code.trim().toUpperCase()]);
     if (!rows[0]) throw new AppError('no_table', 'This table does not exist or has closed.', 404);
-    const people = (await q.query('SELECT * FROM diners WHERE code=$1 ORDER BY joined_at, id', [rows[0].code])).rows as (Diner & { key_hash: string | null })[];
+    const seats = (await q.query('SELECT * FROM diners WHERE code=$1 ORDER BY joined_at, id', [rows[0].code])).rows as (Diner & { key_hash: string | null; foods: Record<string, 'want' | 'avoid'> })[];
+    // The host's seat can only be stricter than the host's profile and what they said in chat, now and not just when the table opened.
+    const [h] = (await q.query('SELECT u.diet, u.allergens, c.limits FROM users u LEFT JOIN chats c ON c.user_id = u.id WHERE u.id=$1', [rows[0].host_id])).rows;
+    const people = seats.map((p) => (p.key_hash !== null ? p : {
+      ...p, diet: stricter(stricter(p.diet, h.diet), h.limits?.diet), allergens: [...new Set([...p.allergens, ...h.allergens, ...(h.limits?.allergens ?? [])])].sort(),
+    }));
     return { ...rows[0] as { code: string; host_id: string; cap: number | null; version: number; order_id: string | null }, people };
   }
   type Table = Awaited<ReturnType<typeof load>>;
@@ -35,30 +67,38 @@ export function createTables(db: Db, restaurants: Map<string, Restaurant>, menus
 
   async function open(host: User, cap: number | null) {
     const code = newCode();
-    const l = host.limits;
     await db.tx(async (q) => {
       await q.query(`INSERT INTO tables (code, host_id, cap, expires_at) VALUES ($1,$2,$3, now() + interval '3 hours')`, [code, host.id, cap]);
       await q.query('INSERT INTO diners (id, code, name, diet, allergens, budget, craving) VALUES ($1,$2,$3,$4,$5::text::jsonb,$6,$7)',
-        [randomUUID(), code, 'Host', l?.diet ?? host.diet, JSON.stringify([...new Set([...host.allergens, ...(l?.allergens ?? [])])]), host.budget, '']);
+        [randomUUID(), code, 'Host', host.diet, JSON.stringify(host.allergens), host.budget, '']);
     });
     return { code };
   }
 
-  /** Joins the table, or changes one's own seat. Allergies and diets written in the craving ("dosa, no peanuts") count too. */
+  /** Joins the table, or changes one's own seat. Every food the wish names must have an answer first. */
   function sit(code: string, who: Who, input: z.output<typeof DinerInput>) {
     return db.tx(async (q) => {
       const t = await load(code, q, true);
       if (t.order_id) throw new AppError('table_closed', 'This table has already ordered.', 409);
-      const said = statedLimits(input.craving, { allergens: parseAllergens(input.allergens) });
-      const strict = said.diet === 'jain' || (said.diet && input.diet !== 'jain') ? said.diet : input.diet;
-      const values = [input.name, strict, JSON.stringify(said.allergens), said.budget ? Math.min(said.budget, input.budget ?? Infinity) : input.budget, input.craving];
       const seat = seatOf(t, who);
+      const foods = { ...seat?.foods, ...input.foods }; // answered once, kept for later edits of the same seat
+      const named = namedFoods(input.craving), unanswered = named.filter((w) => !foods[w]);
+      if (unanswered.length) throw Object.assign(new AppError('check_foods', `Your wish names ${unanswered.join(', ')}. Do you want it, or must it be kept away?`, 409), { foods: unanswered });
+      const allergens = new Set(parseAllergens(input.allergens)), avoid: string[] = [];
+      let diet = input.diet;
+      for (const { word, avoid: a } of FOOD_WORDS) if (named.includes(word) && foods[word] === 'avoid') {
+        if (a.allergen) allergens.add(a.allergen);
+        diet = stricter(diet, a.diet);
+        if (a.name) avoid.push(a.name);
+        if (!a.allergen && !a.diet && !a.name) avoid.push(word);
+      }
+      const values = [input.name, diet, JSON.stringify([...allergens].sort()), input.budget, input.craving, JSON.stringify(avoid), JSON.stringify(foods)];
       let key: string | undefined;
-      if (seat) await q.query('UPDATE diners SET name=$2, diet=$3, allergens=$4::text::jsonb, budget=$5, craving=$6 WHERE id=$1', [seat.id, ...values]);
+      if (seat) await q.query('UPDATE diners SET name=$2, diet=$3, allergens=$4::text::jsonb, budget=$5, craving=$6, avoid=$7::text::jsonb, foods=$8::text::jsonb WHERE id=$1', [seat.id, ...values]);
       else {
         if (t.people.length >= MAX_DINERS) throw new AppError('table_full', `A table has at most ${MAX_DINERS} people.`, 409);
         key = randomBytes(24).toString('base64url');
-        await q.query('INSERT INTO diners (id, code, key_hash, name, diet, allergens, budget, craving) VALUES ($1,$2,$3,$4,$5,$6::text::jsonb,$7,$8)', [randomUUID(), t.code, sha(key), ...values]);
+        await q.query('INSERT INTO diners (id, code, key_hash, name, diet, allergens, budget, craving, avoid, foods) VALUES ($1,$2,$3,$4,$5,$6::text::jsonb,$7,$8,$9::text::jsonb,$10::text::jsonb)', [randomUUID(), t.code, sha(key), ...values]);
       }
       await q.query('UPDATE tables SET version=version+1 WHERE code=$1', [t.code]);
       return { key };
@@ -84,9 +124,10 @@ export function createTables(db: Db, restaurants: Map<string, Restaurant>, menus
     const me = seatOf(t, who), mine = isHost(t, who);
     const base = {
       code: t.code, version: t.version, city: host.city as string, cap: t.cap, you_are_host: mine,
-      you: me ? { id: me.id, name: me.name, diet: me.diet, allergens: me.allergens, budget: me.budget, craving: me.craving } : null,
+      you: me ? { id: me.id, name: me.name, diet: me.diet, allergens: me.allergens, budget: me.budget, craving: me.craving, avoid: me.avoid } : null,
       people: t.people.map((p) => ({ id: p.id, name: p.name, host: p.key_hash === null })),
     };
+    if (t.order_id && !me) return { ...base, plan: null, problem: null, order: null, closed: true }; // only the people at the table see who ate what
     if (t.order_id) {
       const o = (await db.query('SELECT * FROM orders WHERE id=$1', [t.order_id])).rows[0];
       return { ...base, plan: null, problem: null, order: {
@@ -129,7 +170,7 @@ export function createTables(db: Db, restaurants: Map<string, Restaurant>, menus
     const { best } = solve(placesFor(host), t.people, t.cap ?? Infinity);
     if (!best) throw new AppError('no_plan', 'No restaurant works for everyone right now. Open the table to see why.', 409);
     const items = best.picks.map(({ dish }, i) => {
-      const who = t.people[i], no = blockedReason(dish, who.diet, who.allergens); // asked again, so a mistake in the solver cannot reach a plate
+      const who = t.people[i], no = blockedReason(dish, who.diet, who.allergens) ?? (avoids(dish, who) ? 'is a food this person asked to keep away' : null); // asked again, so a mistake in the solver cannot reach a plate
       if (no) throw new AppError('blocked_by_profile', `${dish.name} ${no}.`, 422);
       return { dish_id: dish.id, name: dish.name, quantity: 1, unit_price: dish.price, line_total: dish.price, for: who.name };
     });
