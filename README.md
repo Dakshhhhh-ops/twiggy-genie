@@ -14,7 +14,7 @@ Order food from any AI assistant, over MCP. Built for the India AI Open, Round 2
 | M6 Evals | Runner, grader and 19 trap tasks done; full results are being collected |
 | G1 Streaming with tool trace, G3 live tracking | Done |
 | G2 Memory of past orders | Built, not yet tested with a real model |
-| Deployment | Not started |
+| Deployment | Set up for Vercel with Postgres, not live yet |
 
 ## Run it
 
