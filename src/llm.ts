@@ -1,0 +1,71 @@
+import { setTimeout as sleep } from 'node:timers/promises';
+import { AppError } from './rules.ts';
+
+export interface ToolCall { id: string; type: 'function'; function: { name: string; arguments: string } }
+export type ChatMessage =
+  | { role: 'system' | 'user'; content: string }
+  | { role: 'assistant'; content: string; tool_calls?: ToolCall[] }
+  | { role: 'tool'; tool_call_id: string; content: string };
+export interface Tool { type: 'function'; function: { name: string; description: string; parameters: unknown } }
+export interface Reply { content: string; tool_calls?: ToolCall[]; model?: string; tokens?: number }
+export type Llm = (messages: ChatMessage[], tools: Tool[], onText: (delta: string) => void, waited?: boolean) => Promise<Reply>;
+
+/** Any OpenAI-compatible API. Each model has its own free quota, so when one is used up or down, the next takes over. */
+export function createLlm(env: NodeJS.ProcessEnv = process.env): Llm {
+  const base = env.LLM_BASE_URL || 'https://api.groq.com/openai/v1';
+  const models = (env.LLM_MODELS || 'openai/gpt-oss-120b,qwen/qwen3.8-27b,openai/gpt-oss-20b').split(',').map((m) => m.trim());
+  return async function ask(messages, tools, onText, waited = false): Promise<Reply> {
+    let retryIn = Infinity;
+    for (const model of models) {
+      let started = false;
+      try {
+        const res = await fetch(`${base}/chat/completions`, {
+          method: 'POST',
+          signal: AbortSignal.timeout(45_000),
+          headers: { 'content-type': 'application/json', authorization: `Bearer ${env.GROQ_API_KEY ?? ''}` },
+          body: JSON.stringify({
+            model, messages, tools, temperature: 0.2, stream: true, stream_options: { include_usage: true },
+            ...(model.includes('gpt-oss') && { reasoning_effort: 'low' }),
+          }),
+        });
+        if (res.status === 429) retryIn = Math.min(retryIn, Number(res.headers.get('retry-after') ?? Infinity));
+        if (!res.ok) throw new Error(`HTTP ${res.status} ${(await res.text()).slice(0, 200)}`);
+        return { ...(await readStream(res, (d) => { started = true; onText(d); })), model };
+      } catch (e) {
+        console.warn(`${model} failed: ${(e as Error).message}`);
+        if (started) throw busy(); // Half an answer is already on screen; do not start another one.
+      }
+    }
+    // Free quotas refill within seconds, so one short wait beats an error.
+    if (waited || retryIn > 20) throw busy();
+    await sleep(retryIn * 1000 + 250);
+    return ask(messages, tools, onText, true);
+  };
+}
+
+const busy = () => new AppError('genie_busy', 'Genie is busy right now. Please try again in a minute. Your cart is safe.', 503);
+
+async function readStream(res: Response, onText: (d: string) => void): Promise<Reply> {
+  const calls: ToolCall[] = [];
+  const decoder = new TextDecoder();
+  let content = '', buffer = '', tokens = 0;
+  for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
+    buffer += decoder.decode(chunk, { stream: true });
+    const lines = buffer.split('\n');
+    buffer = lines.pop()!;
+    for (const line of lines) {
+      if (!line.startsWith('data: ') || line.startsWith('data: [DONE]')) continue;
+      const event = JSON.parse(line.slice(6));
+      if (event.error) throw new Error(event.error.message);
+      tokens = (event.usage ?? event.x_groq?.usage)?.total_tokens ?? tokens;
+      const delta = event.choices?.[0]?.delta;
+      if (delta?.content) { content += delta.content; onText(delta.content); }
+      for (const t of delta?.tool_calls ?? []) {
+        const c = (calls[t.index ?? 0] ??= { id: t.id, type: 'function', function: { name: '', arguments: '' } });
+        c.function.name += t.function?.name ?? '';
+        c.function.arguments += t.function?.arguments ?? '';
+      }
+    }
+  }
+  return { content, tokens, ...(calls.length && { tool_calls: calls }) };
+}
