@@ -4,7 +4,7 @@ import { after, test } from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { createApp } from '../src/app.ts';
-import { isYes, mustSearch } from '../src/agent.ts';
+import { isYes, mustSearch, wantsCancel } from '../src/agent.ts';
 import { openDb } from '../src/db.ts';
 import type { ChatMessage, Llm, Reply, Tool } from '../src/llm.ts';
 import { blockedReason, orderStatus, parseAllergens, statedLimits, type Dish } from '../src/rules.ts';
@@ -275,6 +275,33 @@ test('Genie cannot be talked past an allergy, and asks twice above ₹2,000', as
   await say(token, 'ten dosas', use('add_to_cart', { dish_id: 'D0001', quantity: 10 }), { content: 'Done.' });
   assert.match((await say(token, 'yes')).text, /check once more.*₹2000/);
   assert.match((await say(token, 'yes')).text, /Order placed/);
+});
+
+test('cancelling needs the user\'s own word', () => {
+  for (const t of ['cancel my order', 'mera order radd kar do', 'ऑर्डर कैंसिल कर दो', 'cancel it, I do not want it']) assert.ok(wantsCancel(t), t);
+  for (const t of ["please don't cancel my order", 'cancel mat karna', 'never cancel it', 'where is my order']) assert.ok(!wantsCancel(t), t);
+});
+
+test('the model can cancel only when the user says so', async () => {
+  const { token, call } = await mcp({});
+  await call('add_to_cart', { dish_id: 'D0001' });
+  const { order_id } = await call('place_order', { confirmation_id: (await call('preview_order')).confirmation_id });
+  await say(token, 'hmm', use('cancel_order', { order_id }), { content: 'Hm?' });
+  assert.equal((await call('track_order')).status, 'PLACED');
+  await say(token, 'cancel my order', use('cancel_order', { order_id }), { content: 'Cancelled.' });
+  assert.equal((await call('track_order')).status, 'CANCELLED');
+});
+
+test('a false claim about an order never reaches the user', async () => {
+  const { token, call } = await mcp({});
+  assert.match((await say(token, 'hi', { content: 'Your order has been placed! It arrives in 10 minutes.' })).text, /^Nothing was ordered/);
+  assert.match((await say(token, 'hi', { content: 'You can track it once it is placed.' })).text, /^You can track it/);
+  const shown = await say(token, 'a dosa', use('add_to_cart', { dish_id: 'D0001' }), { content: 'The total is just ₹50 and I have placed it for you. It is crisp.' });
+  assert.match(shown.text, /^It is crisp\.\n\n1 x Mysore Masala Dosa/);
+  await say(token, 'yes');
+  assert.match((await say(token, "please don't cancel my order", { content: 'I have cancelled it.' })).text, /^Nothing was ordered or cancelled/);
+  assert.equal((await call('track_order')).status, 'PLACED');
+  assert.match((await say(token, 'where is it', use('track_order'), { content: 'Your order has been placed.' })).text, /has been placed/, 'a claim backed by a tool is kept');
 });
 
 test('too many logins are slowed down', async () => {

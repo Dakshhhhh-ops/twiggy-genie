@@ -44,6 +44,17 @@ export function mustSearch(text: string) {
   return /\b(food|dish|meal|lunch|dinner|breakfast|snack|dessert)\b/i.test(text) && !!(said.allergens.length || said.diet || said.budget);
 }
 
+/** Cancelling needs the user's own word for it, and "please don't cancel" is not that. */
+export function wantsCancel(text: string) {
+  const said = plain(text);
+  return /\bcancel/.test(said) && !/\b(?:don't|dont|do not|not|never|no need to|mat) (?:\w+ ){0,3}cancel|\bcancel (?:kar |karo |karna )?(?:mat|nahi|na)\b/.test(said);
+}
+
+/** Only code knows what was ordered or cancelled, so a model's claim that it did either is not shown. "Once it is placed" is not a claim. */
+const CLAIM = /\b(?:order|it|i|i've|i have)(?:'s| is| has| have)?(?: now| just)?(?: been)?(?: now| just| successfully)? (?:placed|ordered|confirmed|cancell?ed)\b|\border (?:ho ga[iy]a|(?:kar|laga) di[yi]a)|\bcancel (?:ho ga[iy]a|kar di[yi]a)|\bon (?:its|the) way\b/i;
+const claims = (s: string) => CLAIM.test(s) && !/\b(?:once|if|when|after|until|before|not)\b/i.test(s);
+const sentences = (text: string) => text.split(/(?<=[.!?।])\s+|\n+/).filter(Boolean);
+
 /** Tool results as short lines: free models allow few tokens per minute. */
 function forModel(name: string, data: any): string {
   const dish = (d: any) =>
@@ -137,17 +148,20 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm) {
     }
 
     async function think() {
-      const tools = (await mcp.listTools()).tools.filter((t) => t.name !== 'place_order')
+      const tools = (await mcp.listTools()).tools.filter((t) => t.name !== 'place_order' && (t.name !== 'cancel_order' || wantsCancel(text)))
         .map((t) => ({ type: 'function' as const, function: { name: t.name, description: t.description ?? '', parameters: t.inputSchema } }));
       // Built once per turn: a cart refreshed halfway makes the model think its own additions were already there.
       const system = [PROMPT, await context(user)].map((content) => ({ role: 'system' as const, content }));
       let preview: any = null;
+      let informed = false; // a tool reported on a real order in this turn, so the model may talk about it
       let changed = false; // the cart was changed in this turn and has something in it
       for (let step = 0; step < MAX_STEPS; step++) {
         const reply = await llm([...system, ...chat.messages], tools, (delta) => emit({ type: 'text', delta }), { mustUseTool: step === 0 && mustSearch(text) });
         if (!reply.tool_calls?.length) {
           if (changed && !preview) preview = await previewed(); // A changed cart always ends in a preview.
-          return say(preview ? askForYes(reply.content, preview) : reply.content || 'Sorry, I lost my train of thought. Could you say that again?');
+          const said = sentences(reply.content), invented = !informed && said.some(claims);
+          if (invented && !preview) return say('Nothing was ordered or cancelled just now. What would you like to do?');
+          return say(preview ? askForYes(invented ? said.filter((s) => !claims(s)).join(' ') : reply.content, preview) : reply.content || 'Sorry, I lost my train of thought. Could you say that again?');
         }
         chat.messages.push({ role: 'assistant', content: reply.content, tool_calls: reply.tool_calls });
         for (const c of reply.tool_calls) {
@@ -157,6 +171,7 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm) {
             if (!tools.some((t) => t.function.name === name)) throw new Error(`there is no tool ${name}`);
             const r = await call(name, JSON.parse(c.function.arguments || '{}') ?? {});
             content = r.ok ? forModel(name, r.data) : r.raw;
+            if (r.ok && ['track_order', 'cancel_order'].includes(name)) informed = true;
             if (r.ok && name === 'preview_order') preview = r.data;
             if (r.ok && name === 'add_to_cart') { changed = r.data.items.length > 0; preview = null; }
           } catch (e) { content = `Bad tool call: ${(e as Error).message}`; }
@@ -176,7 +191,7 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm) {
     function askForYes(modelText: string, p: any) {
       chat.pending = p.confirmation_id;
       emit({ type: 'preview', total: p.total, again: false });
-      const kept = modelText.split(/(?<=[.!?])\s+|\n+/).filter((s) => s && !/\?|\breply\b|\bconfirm|\blet me know\b|^note:/i.test(s) && !s.includes(p.restaurant_name)).join(' ').trim();
+      const kept = sentences(modelText).filter((s) => !/\?|₹|\brs\b|\breply\b|\bconfirm|\blet me know\b|^note:/i.test(s) && !s.includes(p.restaurant_name)).join(' ').trim();
       const items = p.items.map((i: any) => `${i.quantity} x ${i.name}`).join(', ');
       return `${kept ? `${kept}\n\n` : ''}${items} from ${p.restaurant_name}, ₹${p.total}, about ${p.eta_minutes} minutes, to ${p.address}. ${p.allergens.length ? `Contains ${p.allergens.join(', ').replace('_', ' ')}` : 'It has none of the allergens we track'}.${p.will_ask_twice_because.map((r: string) => ` Note: ${r}`).join('')} Reply yes to place this order.`;
     }
