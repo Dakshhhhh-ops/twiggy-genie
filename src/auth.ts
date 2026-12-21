@@ -14,17 +14,26 @@ export interface User {
 }
 const COLS = 'id, email, address, city, lat, lng, diet, allergens, budget';
 
+// Profiles also come from other people's scripts, so common spellings are accepted. Anything unclear is still an error.
+const DIET_WORDS: Record<string, Diet> = { vegetarian: 'veg', pureveg: 'veg', nonvegetarian: 'nonveg', egg: 'eggetarian', eggitarian: 'eggetarian' };
+const diet = z.preprocess((v) => {
+  const word = String(v).toLowerCase().replace(/[^a-z]/g, '');
+  return Object.hasOwn(DIET_WORDS, word) ? DIET_WORDS[word] : word;
+}, z.enum(DIETS));
+const allergens = z.array(z.string()).nullish().transform((list) => (list ?? []).filter((a) => !/^\s*(none|no|nil)?\s*$/i.test(a)));
+/** No budget, or 0, means none is set. Text that is not a number stays an error. */
+const budget = z.preprocess((v) => (Number(v ?? 0) === 0 ? null : Math.floor(Number(v))), z.number().positive().max(1_000_000).nullable());
+
+const CITY_WORDS: Record<string, string> = { bangalore: 'bengaluru', bombay: 'mumbai', madras: 'chennai', 'new delhi': 'delhi' };
 const city = z.string().transform((s, ctx) => {
-  const wanted = s.trim().toLowerCase() === 'bangalore' ? 'bengaluru' : s.trim().toLowerCase();
+  const word = s.split(',')[0].trim().toLowerCase();
+  const wanted = CITY_WORDS[word] ?? word;
   const hit = Object.keys(CITIES).find((c) => c.toLowerCase() === wanted);
   if (!hit) { ctx.addIssue({ code: 'custom', message: `Twiggy delivers in ${Object.keys(CITIES).join(', ')}` }); return z.NEVER; }
   return hit;
 });
 export const ProfileInput = z.object({
-  diet: z.enum(DIETS),
-  allergens: z.array(z.string()).default([]),
-  city,
-  budget: z.number().int().positive().nullish(),
+  diet, allergens, city, budget,
   address: z.string().trim().min(3).max(300).optional(),
   lat: z.number().min(-90).max(90).optional(),
   lng: z.number().min(-180).max(180).optional(),
@@ -35,7 +44,7 @@ export const LoginInput = z.object({ email: z.email().toLowerCase(), password: z
 /** Without coordinates, the address is taken to be the city centre. */
 function profileValues(p: z.output<typeof ProfileInput>) {
   const [lat, lng] = p.lat !== undefined && p.lng !== undefined ? [p.lat, p.lng] : CITIES[p.city];
-  return [p.address ?? `City centre, ${p.city}`, p.city, lat, lng, p.diet, JSON.stringify(parseAllergens(p.allergens)), p.budget ?? null];
+  return [p.address ?? `City centre, ${p.city}`, p.city, lat, lng, p.diet, JSON.stringify(parseAllergens(p.allergens)), p.budget];
 }
 
 async function hashPassword(password: string) {

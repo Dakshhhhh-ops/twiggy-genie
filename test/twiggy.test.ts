@@ -365,6 +365,22 @@ test('search and menu tell the truth about what can be ordered', async () => {
   assert.ok((await call('get_menu', { restaurant_id: 'r013' })).dishes.every((d: any) => d.blocked_reason));
 });
 
+test('profiles from other scripts are understood, and unclear ones refused', async () => {
+  const profile = async (p: object) => {
+    const res = await post('/api/eval/token', { diet: 'veg', allergens: [], city: 'Pune', ...p });
+    if (!res.ok) return res.status;
+    const { token } = await res.json() as any;
+    return (await fetch(`${base}/api/me`, { headers: { authorization: `Bearer ${token}` } })).json() as any;
+  };
+  assert.equal((await profile({ diet: 'Vegetarian' })).diet, 'veg');
+  assert.equal((await profile({ diet: 'Non-Veg' })).diet, 'nonveg');
+  assert.deepEqual((await profile({ allergens: ['none'] })).allergens, []);
+  assert.deepEqual((await profile({ allergens: null })).allergens, []);
+  assert.equal((await profile({ budget: '500' })).budget, 500);
+  assert.equal((await profile({ city: 'Bombay' })).city, 'Mumbai');
+  for (const p of [{ diet: 'keto' }, { diet: 'vegan' }, { allergens: ['sesame'] }, { city: 'Paris' }, { budget: 'lots' }, { budget: 1e12 }]) assert.equal(await profile(p), 400, JSON.stringify(p));
+});
+
 test('too many logins are slowed down', async () => {
   const tries = [];
   for (let i = 0; i < 11; i++) tries.push((await post('/api/login', { email: 'b@example.com', password: 'x' })).status);
