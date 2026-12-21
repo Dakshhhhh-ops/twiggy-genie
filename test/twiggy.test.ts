@@ -97,6 +97,8 @@ test('diets, allergies and meals inside the search words are understood', async 
   const { restaurants } = await call('search_restaurants', { query: 'light jain food, gluten free', limit: 20 });
   assert.ok(restaurants.length);
   for (const r of restaurants) for (const d of r.dishes) assert.ok(d.jain_friendly && d.veg_type === 'veg' && !d.allergens.includes('gluten'), d.name);
+  const asCuisine = await call('search_restaurants', { cuisine: 'Jain' });
+  assert.ok(asCuisine.restaurants.length && asCuisine.restaurants.every((r: any) => r.dishes.every((d: any) => d.jain_friendly)));
   const chikki = await call('search_restaurants', { query: 'peanut chikki' });
   assert.ok(chikki.restaurants.every((r: any) => r.dishes.every((d: any) => d.name.startsWith('Peanut Chikki'))));
 });

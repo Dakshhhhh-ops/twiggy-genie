@@ -39,7 +39,10 @@ export async function createCommerce(db: Db) {
 
   function search(user: User, input: SearchInput) {
     // "jain food, gluten free" as a query means a diet and an allergen, not words in a dish name.
-    const query = (input.query ?? '').toLowerCase();
+    // Models also send a diet or a dish as the cuisine, so a cuisine nobody has is read as search words.
+    const cuisine = (input.cuisine ?? '').toLowerCase();
+    const isCuisine = restaurants.values().some((r) => r.cuisine.toLowerCase().includes(cuisine));
+    const query = `${input.query ?? ''} ${isCuisine ? '' : cuisine}`.toLowerCase();
     const said = statedLimits(query, { allergens: [] });
     const f = {
       ...input, exclude_allergens: [...(input.exclude_allergens ?? []), ...said.allergens],
@@ -51,7 +54,7 @@ export async function createCommerce(db: Db) {
     const found = [];
     for (const r of restaurants.values()) {
       if (r.city !== user.city) continue;
-      const fits = r.rating >= (f.min_rating ?? 0) && r.cuisine.toLowerCase().includes((f.cuisine ?? '').toLowerCase());
+      const fits = r.rating >= (f.min_rating ?? 0) && (!isCuisine || r.cuisine.toLowerCase().includes(cuisine));
       const travel = travelMinutes(r, user);
       const matches = [];
       for (const d of menus.get(r.id) ?? []) {
