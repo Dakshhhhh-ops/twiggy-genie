@@ -2,6 +2,8 @@
 
 Order food from any AI assistant, over MCP. Built for the India AI Open, Round 2 (AI Engineer, Build).
 
+How it works, the data model and the trade-offs: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
 ## Status
 
 | Part | State |
