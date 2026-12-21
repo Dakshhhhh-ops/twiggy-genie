@@ -42,7 +42,7 @@ export function buildMcpServer(shop: Commerce, user: User) {
   server.registerTool('search_restaurants', {
     description: 'Find open restaurants in the user\'s city with dishes that match every filter. Dishes that break the user\'s diet or allergens are left out.',
     inputSchema: {
-      query: z.string().max(100).optional().describe('Words from the dish or restaurant name, e.g. "paneer biryani"'),
+      query: z.string().max(100).optional().describe('Only words from a dish or restaurant name, e.g. "paneer biryani". Leave it out for moods and meals such as light, lunch or spicy; use the filters.'),
       cuisine: z.string().max(50).optional().describe('South Indian, North Indian, Chinese, Street Food, Healthy, Seafood, Biryani or Desserts'),
       diet: z.enum(DIETS).optional().describe('Narrow further than the profile, for this search only'),
       exclude_allergens: z.array(z.string()).optional().describe('Avoid these as well as the profile allergens'),
@@ -55,6 +55,9 @@ export function buildMcpServer(shop: Commerce, user: User) {
     },
     outputSchema: {
       restaurants: z.array(Restaurant.extend({ dishes: z.array(Dish) })), total_restaurants: z.number(), dishes_hidden_by_diet_or_allergens: z.number(),
+      note: z.string().nullable().describe('Why nothing was found'),
+      alternatives: z.array(z.object({ dish_id: z.string(), name: z.string(), price: z.number(), restaurant_name: z.string() }))
+        .describe('When the match is blocked for this user: dishes they can have from the same restaurants'),
     },
     annotations: read,
   }, (a) => reply(() => shop.search(user, { ...a, exclude_allergens: parseAllergens(a.exclude_allergens ?? []) })));

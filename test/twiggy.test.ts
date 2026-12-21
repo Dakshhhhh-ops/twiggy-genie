@@ -76,6 +76,31 @@ test('search obeys every filter and the profile', async () => {
     assert.ok(x.is_open && x.city === 'Bengaluru' && d.veg_type === 'veg' && !d.allergens.includes('peanut') && d.price <= 300 && d.eta_minutes <= 40 && d.spice_level >= 3);
 });
 
+test('an empty search says why', async () => {
+  const note = async (profile: object, search: object) => (await (await mcp(profile)).call('search_restaurants', search)).note;
+  assert.match(await note({ diet: 'jain', city: 'Mumbai' }, { query: 'cosy treat' }), /"cosy", "treat".*without it/);
+  assert.match(await note({ city: 'Pune' }, { query: 'paneer biryani', max_price: 40 }), /No restaurant in Pune|closed/);
+  assert.match(await note({ city: 'Bengaluru' }, { query: 'dosa', max_price: 10 }), /not the price/);
+  assert.match(await note({ allergens: ['shellfish'], city: 'Chennai' }, { query: 'prawn curry' }), /diet or allergens/);
+  assert.equal(await note({}, { query: 'dosa' }), null);
+
+  const { alternatives } = await (await mcp({ allergens: ['shellfish'], city: 'Chennai' })).call('search_restaurants', { query: 'prawn curry' });
+  assert.ok(alternatives.length);
+  for (const a of alternatives) {
+    const d = all.find((x) => x.id === a.dish_id)!;
+    assert.ok(d.city === 'Chennai' && d.is_open && !d.allergens.includes('shellfish'));
+  }
+});
+
+test('diets, allergies and meals inside the search words are understood', async () => {
+  const { call } = await mcp({ city: 'Hyderabad' }); // no limits in the profile, so only the words can apply them
+  const { restaurants } = await call('search_restaurants', { query: 'light jain food, gluten free', limit: 20 });
+  assert.ok(restaurants.length);
+  for (const r of restaurants) for (const d of r.dishes) assert.ok(d.jain_friendly && d.veg_type === 'veg' && !d.allergens.includes('gluten'), d.name);
+  const chikki = await call('search_restaurants', { query: 'peanut chikki' });
+  assert.ok(chikki.restaurants.every((r: any) => r.dishes.every((d: any) => d.name.startsWith('Peanut Chikki'))));
+});
+
 test('the cart refuses allergens, diet breaks, closed and far restaurants', async () => {
   const { call } = await mcp({ diet: 'veg', allergens: ['peanut'] });
   const err = async (d: Dish) => (await call('add_to_cart', { dish_id: d.id })).error;

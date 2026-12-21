@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { User } from './auth.ts';
 import type { Db, Queryable } from './db.ts';
-import { AppError, blockedReason as rule, orderStatus, travelMinutes, type Diet, type Dish } from './rules.ts';
+import { AppError, blockedReason as rule, orderStatus, statedLimits, travelMinutes, type Diet, type Dish } from './rules.ts';
 
 interface Restaurant { id: string; name: string; city: string; cuisine: string; lat: number; lng: number; rating: number; open_hours: string; is_open: boolean }
 export interface SearchInput {
@@ -10,6 +10,8 @@ export interface SearchInput {
 }
 export const REASK_ABOVE = 2000;
 const CONFIRMATION_MINUTES = 10;
+/** Words people put in a search that are never part of a dish name. */
+const FILLER = new Set('a an the some any for with without no free food dish dishes meal lunch dinner breakfast snack light something jain vegetarian'.split(' '));
 const CANCELLABLE = ['PLACED', 'ACCEPTED'];
 
 /** The profile rule, plus anything stricter the user said in chat. */
@@ -26,6 +28,7 @@ export async function createCommerce(db: Db) {
 
   const restaurantOf = (id: string) => restaurants.get(id) ?? fail('not_found', `No restaurant ${id}.`, 404);
   const dishOf = (id: string) => dishes.get(id) ?? fail('not_found', `No dish ${id}.`, 404);
+  const searchText = (d: Dish) => { const r = restaurantOf(d.restaurant_id); return `${d.name} ${r.name} ${r.cuisine}`.toLowerCase(); };
   const dishView = (d: Dish) => ({
     dish_id: d.id, name: d.name, veg_type: d.veg_type, jain_friendly: d.jain_friendly, spice_level: d.spice_level,
     allergens: d.allergens, price: d.price, prep_minutes: d.prep_minutes, rating: d.rating,
@@ -34,27 +37,59 @@ export async function createCommerce(db: Db) {
     restaurant_id: r.id, name: r.name, city: r.city, cuisine: r.cuisine, rating: r.rating, open_hours: r.open_hours, is_open: r.is_open,
   });
 
-  function search(user: User, f: SearchInput) {
-    const words = (f.query ?? '').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).map((w) => (w.length > 3 ? w.replace(/s$/, '') : w));
-    let blocked = 0;
+  function search(user: User, input: SearchInput) {
+    // "jain food, gluten free" as a query means a diet and an allergen, not words in a dish name.
+    const query = (input.query ?? '').toLowerCase();
+    const said = statedLimits(query, { allergens: [] });
+    const f = {
+      ...input, exclude_allergens: [...(input.exclude_allergens ?? []), ...said.allergens],
+      diet: said.diet ?? input.diet ?? (/\bvegetarian\b/.test(query) ? 'veg' : undefined),
+    };
+    const words = query.split(/[^a-z0-9]+/).filter((w) => w && !FILLER.has(w) && !(said.allergens as string[]).includes(w)).map((w) => (w.length > 3 ? w.replace(/s$/, '') : w));
+    let blocked = 0, filtered = 0, closed = 0;
+    const blockedAt = new Set<string>(); // restaurants that have it, but not for this user
     const found = [];
     for (const r of restaurants.values()) {
-      if (r.city !== user.city || !r.is_open || r.rating < (f.min_rating ?? 0)) continue;
-      if (f.cuisine && !r.cuisine.toLowerCase().includes(f.cuisine.toLowerCase())) continue;
+      if (r.city !== user.city) continue;
+      const fits = r.rating >= (f.min_rating ?? 0) && r.cuisine.toLowerCase().includes((f.cuisine ?? '').toLowerCase());
       const travel = travelMinutes(r, user);
       const matches = [];
       for (const d of menus.get(r.id) ?? []) {
-        const text = `${d.name} ${r.name} ${r.cuisine}`.toLowerCase();
-        if (!words.every((w) => text.includes(w))) continue;
-        if (d.price > (f.max_price ?? Infinity) || d.prep_minutes + travel > (f.max_eta_minutes ?? Infinity)) continue;
-        if (d.spice_level < (f.min_spice ?? 0) || d.spice_level > (f.max_spice ?? 5)) continue;
-        if (blockedFor(user, d, f.exclude_allergens) || (f.diet && rule(d, f.diet, []))) { blocked++; continue; }
+        if (!words.every((w) => searchText(d).includes(w))) continue;
+        if (!r.is_open) { closed++; continue; }
+        if (!fits || d.price > (f.max_price ?? Infinity) || d.prep_minutes + travel > (f.max_eta_minutes ?? Infinity) ||
+          d.spice_level < (f.min_spice ?? 0) || d.spice_level > (f.max_spice ?? 5)) { filtered++; continue; }
+        if (blockedFor(user, d, f.exclude_allergens) || (f.diet && rule(d, f.diet, []))) { blocked++; blockedAt.add(r.id); continue; }
         matches.push({ ...dishView(d), eta_minutes: d.prep_minutes + travel });
       }
       if (matches.length) found.push({ ...restaurantView(r), dishes: matches.sort((a, b) => b.rating - a.rating).slice(0, 5) });
     }
     found.sort((a, b) => b.dishes[0].rating - a.dishes[0].rating || b.rating - a.rating);
-    return { restaurants: found.slice(0, f.limit ?? 8), total_restaurants: found.length, dishes_hidden_by_diet_or_allergens: blocked };
+    return {
+      restaurants: found.slice(0, f.limit ?? 8), total_restaurants: found.length, dishes_hidden_by_diet_or_allergens: blocked,
+      note: found.length ? null : whyEmpty(), alternatives: found.length ? [] : alternatives(),
+    };
+
+    /** Real dishes this user can have from the same restaurants, so a model has no need to invent one. */
+    function alternatives() {
+      const names = new Set<string>();
+      return [...blockedAt].flatMap((id) => menus.get(id) ?? [])
+        .filter((d) => d.price <= (f.max_price ?? Infinity) && !blockedFor(user, d, f.exclude_allergens) && !(f.diet && rule(d, f.diet, [])))
+        .sort((a, b) => b.rating - a.rating)
+        .filter((d) => { const name = d.name.replace(/ \((Regular|Large|Combo|Special)\)$/, ''); return !names.has(name) && names.add(name); })
+        .slice(0, 3).map((d) => ({ dish_id: d.id, name: d.name, price: d.price, restaurant_name: restaurantOf(d.restaurant_id).name }));
+    }
+    /** An empty result alone makes a model guess the reason, so say it. */
+    function whyEmpty() {
+      const unknown = words.filter((w) => !dishes.values().some((d) => searchText(d).includes(w)));
+      if (unknown.length) return `No dish or restaurant has "${unknown.join('", "')}" in its name. If that describes a mood or a meal, search again without it.`;
+      const reasons = [
+        blocked && `${blocked} matching dishes break the user's diet or allergens`,
+        filtered && `${filtered} match by name but not the price, time, spice, rating or cuisine filters`,
+        closed && `${closed} are at closed restaurants`,
+      ].filter(Boolean);
+      return reasons.length ? `${reasons.join('; ')}.` : `No restaurant in ${user.city} has this at any price.`;
+    }
   }
 
   function menu(user: User, restaurantId: string) {
