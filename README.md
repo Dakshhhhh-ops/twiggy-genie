@@ -54,7 +54,7 @@ The server cannot see whether a third-party assistant really asked its user befo
 
 - Genie uses the same MCP tools as any other assistant, but the model is never given `place_order`.
 - After a preview, only a short plain "yes" in the very next message orders, and code handles that yes. "Yes, but make it two" goes back to the model.
-- Limits said in chat ("no peanuts", "I'm vegetarian", "under 300") are read by code and added to the profile for that chat. They can only make it stricter.
+- Limits said in chat ("no peanuts", "I'm vegetarian", "under 300") are read by code and added to the profile for that chat. Diet and allergies can only get stricter; a budget said in chat replaces the usual one.
 - It asks one question when the request has no usable clue, and otherwise picks a dish and shows a preview.
 - Free models have small quotas, so Genie moves to the next model when one is used up.
 

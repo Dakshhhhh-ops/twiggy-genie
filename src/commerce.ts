@@ -159,8 +159,9 @@ export async function createCommerce(db: Db) {
     const c = await cart(user, q);
     if (!c.items.length) fail('empty_cart', 'The cart is empty.');
     c.items.forEach((i) => assertOrderable(user, dishOf(i.dish_id)));
-    // What the user agreed to. Any change to dishes, amounts or address makes an old confirmation useless.
-    return { cart: c, snapshot: JSON.stringify([c.items, c.total, user.address, user.lat, user.lng]) };
+    // What the user agreed to. It must still match when the order is placed. The budget is included because it decides who is asked twice.
+    const budget = user.limits?.budget ?? user.budget;
+    return { cart: c, snapshot: JSON.stringify([c.items, c.total, user.address, user.lat, user.lng, budget]) };
   }
 
   async function newConfirmation(q: Queryable, userId: string, snapshot: string, step: number) {
@@ -190,7 +191,7 @@ export async function createCommerce(db: Db) {
         'UPDATE confirmations SET used=true WHERE id::text=$1 AND user_id=$2 AND NOT used AND expires_at > now() RETURNING snapshot, step', [confirmationId, user.id]);
       if (!rows[0]) fail('invalid_confirmation', 'This confirmation id is unknown, used or expired. Call preview_order and ask the user again.', 409);
       const { cart: c, snapshot } = await checkedCart(user, q);
-      if (snapshot !== rows[0].snapshot) fail('cart_changed', 'The cart or address changed after the preview. Call preview_order and ask the user again.', 409);
+      if (snapshot !== rows[0].snapshot) fail('cart_changed', 'The cart, address or budget changed after the preview. Call preview_order and ask the user again.', 409);
 
       const reasons = reaskReasons(user, c.total);
       if (reasons.length && rows[0].step === 1)
@@ -200,6 +201,7 @@ export async function createCommerce(db: Db) {
         `INSERT INTO orders (id, user_id, restaurant_id, items, total, address, eta_minutes) VALUES ($1,$2,$3,$4::text::jsonb,$5,$6,$7) RETURNING *`,
         [randomUUID(), user.id, c.restaurant_id, JSON.stringify(c.items), c.total, user.address, c.eta_minutes])).rows[0];
       await q.query('DELETE FROM cart_items WHERE user_id=$1', [user.id]);
+      await q.query('UPDATE confirmations SET used=true WHERE user_id=$1', [user.id]); // an older preview must not order again
       return orderView(order);
     });
   }

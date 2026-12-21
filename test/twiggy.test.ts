@@ -304,6 +304,18 @@ test('a false claim about an order never reaches the user', async () => {
   assert.match((await say(token, 'where is it', use('track_order'), { content: 'Your order has been placed.' })).text, /has been placed/, 'a claim backed by a tool is kept');
 });
 
+test('old previews and a new budget cannot slip an order through', async () => {
+  const { call, token } = await mcp({ budget: 3000 });
+  await call('add_to_cart', { dish_id: 'D0001' });
+  const [older, newer] = [await call('preview_order'), await call('preview_order')];
+  assert.equal((await call('place_order', { confirmation_id: newer.confirmation_id })).status, 'PLACED');
+  await call('add_to_cart', { dish_id: 'D0001' });
+  assert.equal((await call('place_order', { confirmation_id: older.confirmation_id })).error, 'invalid_confirmation');
+  const { confirmation_id } = await call('preview_order');
+  await fetch(`${base}/api/me`, { method: 'PUT', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify({ diet: 'nonveg', city: 'Bengaluru', budget: 100 }) });
+  assert.equal((await call('place_order', { confirmation_id })).error, 'cart_changed');
+});
+
 test('too many logins are slowed down', async () => {
   const tries = [];
   for (let i = 0; i < 11; i++) tries.push((await post('/api/login', { email: 'b@example.com', password: 'x' })).status);
