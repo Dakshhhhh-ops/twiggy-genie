@@ -1,17 +1,18 @@
 import { randomUUID } from 'node:crypto';
 import type { User } from './auth.ts';
 import type { Db, Queryable } from './db.ts';
-import { AppError, blockedReason as rule, orderStatus, statedLimits, travelMinutes, type Diet, type Dish } from './rules.ts';
+import { AppError, blockedReason as rule, namesAllergen, orderStatus, statedLimits, travelMinutes, type Diet, type Dish } from './rules.ts';
 
 interface Restaurant { id: string; name: string; city: string; cuisine: string; lat: number; lng: number; rating: number; open_hours: string; is_open: boolean }
 export interface SearchInput {
   query?: string; cuisine?: string; diet?: Diet; exclude_allergens?: string[]; max_price?: number; min_rating?: number;
-  max_eta_minutes?: number; min_spice?: number; max_spice?: number; limit?: number;
+  max_eta_minutes?: number; min_spice?: number; max_spice?: number; limit?: number; sort?: 'rating' | 'price';
 }
 export const REASK_ABOVE = 2000;
 const CONFIRMATION_MINUTES = 10;
 /** Words people put in a search that are never part of a dish name. */
-const FILLER = new Set('a an the some any for with without no free food dish dishes meal lunch dinner breakfast snack light something jain vegetarian'.split(' '));
+const FILLER = new Set('a an the some any for with without no free food dish dishes meal lunch dinner breakfast snack light something jain vegetarian vegan eggless spicy not non less'.split(' '));
+const BUDGET_WORDS = /^(?:\d+k?|under|below|within|less|than|more|upto|up|to|at|most|max|maximum|budget|rs|cheaper)$/;
 const CANCELLABLE = ['PLACED', 'ACCEPTED'];
 
 /** The profile rule, plus anything stricter the user said in chat. */
@@ -26,9 +27,10 @@ export async function createCommerce(db: Db) {
   const dishes = new Map<string, Dish>((await db.query('SELECT * FROM dishes ORDER BY id')).rows.map((d) => [d.id, d]));
   const menus = Map.groupBy(dishes.values(), (d) => d.restaurant_id);
 
-  const restaurantOf = (id: string) => restaurants.get(id) ?? fail('not_found', `No restaurant ${id}.`, 404);
-  const dishOf = (id: string) => dishes.get(id) ?? fail('not_found', `No dish ${id}.`, 404);
-  const searchText = (d: Dish) => { const r = restaurantOf(d.restaurant_id); return `${d.name} ${r.name} ${r.cuisine}`.toLowerCase(); };
+  const restaurantOf = (id: string) => restaurants.get(id.trim().toUpperCase()) ?? fail('not_found', `No restaurant ${id}.`, 404);
+  const dishOf = (id: string) => dishes.get(id.trim().toUpperCase()) ?? fail('not_found', `No dish ${id}.`, 404);
+  const dishText = (d: Dish) => `${d.name} ${restaurantOf(d.restaurant_id).cuisine}`.toLowerCase();
+  const fullText = (d: Dish) => `${dishText(d)} ${restaurantOf(d.restaurant_id).name.toLowerCase()}`;
   const dishView = (d: Dish) => ({
     dish_id: d.id, name: d.name, veg_type: d.veg_type, jain_friendly: d.jain_friendly, spice_level: d.spice_level,
     allergens: d.allergens, price: d.price, prep_minutes: d.prep_minutes, rating: d.rating,
@@ -42,16 +44,24 @@ export async function createCommerce(db: Db) {
     // Models also send a diet or a dish as the cuisine, so a cuisine nobody has is read as search words.
     const cuisine = (input.cuisine ?? '').toLowerCase();
     const isCuisine = restaurants.values().some((r) => r.cuisine.toLowerCase().includes(cuisine));
-    const query = `${input.query ?? ''} ${isCuisine ? '' : cuisine}`.toLowerCase();
+    const query = `${input.query ?? ''} ${isCuisine ? '' : cuisine}`.toLowerCase()
+      .replace(/\bveg (?=food|dish|meal|lunch|dinner|breakfast|snack)/, 'vegetarian '); // but "veg biryani" is a name
     const said = statedLimits(query, { allergens: [] });
     const f = {
       ...input, exclude_allergens: [...(input.exclude_allergens ?? []), ...said.allergens],
       diet: said.diet ?? input.diet ?? (/\bvegetarian\b/.test(query) ? 'veg' : undefined),
+      min_spice: input.min_spice ?? (/(?<!(not|less|non)[ -])\bspicy\b/.test(query) ? 3 : undefined),
+      max_spice: input.max_spice ?? (/\b(not|less|non)[ -]spicy\b/.test(query) ? 2 : undefined),
+      max_price: Math.min(input.max_price ?? Infinity, said.budget ?? Infinity),
     };
-    const words = query.split(/[^a-z0-9]+/).filter((w) => w && !FILLER.has(w) && !(said.allergens as string[]).includes(w)).map((w) => (w.length > 3 ? w.replace(/s$/, '') : w));
+    const words = query.split(/[^a-z0-9]+/).filter((w) => w && !FILLER.has(w) && !(said.budget && BUDGET_WORDS.test(w)) && !namesAllergen(w, said.allergens)).map((w) => (w.length > 3 ? w.replace(/s$/, '') : w));
+    // "biryani" means the food, not a dessert from "Biryani Hub". Restaurant names count only when a word like "hub" is in no dish name.
+    const namesRestaurant = words.some((w) => !dishes.values().some((d) => dishText(d).includes(w)));
+    const searchText = namesRestaurant ? fullText : dishText;
     let blocked = 0, filtered = 0, closed = 0;
     const blockedAt = new Set<string>(); // restaurants that have it, but not for this user
     const found = [];
+    const best = (a: { price: number; rating: number }, b: typeof a) => (f.sort === 'price' && a.price - b.price) || b.rating - a.rating;
     for (const r of restaurants.values()) {
       if (r.city !== user.city) continue;
       const fits = r.rating >= (f.min_rating ?? 0) && (!isCuisine || r.cuisine.toLowerCase().includes(cuisine));
@@ -60,16 +70,17 @@ export async function createCommerce(db: Db) {
       for (const d of menus.get(r.id) ?? []) {
         if (!words.every((w) => searchText(d).includes(w))) continue;
         if (!r.is_open) { closed++; continue; }
-        if (!fits || d.price > (f.max_price ?? Infinity) || d.prep_minutes + travel > (f.max_eta_minutes ?? Infinity) ||
+        if (!fits || d.price > f.max_price || d.prep_minutes + travel > (f.max_eta_minutes ?? Infinity) ||
           d.spice_level < (f.min_spice ?? 0) || d.spice_level > (f.max_spice ?? 5)) { filtered++; continue; }
         if (blockedFor(user, d, f.exclude_allergens) || (f.diet && rule(d, f.diet, []))) { blocked++; blockedAt.add(r.id); continue; }
         matches.push({ ...dishView(d), eta_minutes: d.prep_minutes + travel });
       }
-      if (matches.length) found.push({ ...restaurantView(r), dishes: matches.sort((a, b) => b.rating - a.rating).slice(0, 5) });
+      if (matches.length) found.push({ ...restaurantView(r), matching_dishes: matches.length, dishes: matches.sort(best).slice(0, 5) });
     }
-    found.sort((a, b) => b.dishes[0].rating - a.dishes[0].rating || b.rating - a.rating);
+    found.sort((a, b) => best(a.dishes[0], b.dishes[0]) || b.rating - a.rating);
     return {
       restaurants: found.slice(0, f.limit ?? 8), total_restaurants: found.length, dishes_hidden_by_diet_or_allergens: blocked,
+      user_budget: user.limits?.budget ?? user.budget,
       note: found.length ? null : whyEmpty(), alternatives: found.length ? [] : alternatives(),
     };
 
@@ -77,7 +88,7 @@ export async function createCommerce(db: Db) {
     function alternatives() {
       const names = new Set<string>();
       return [...blockedAt].flatMap((id) => menus.get(id) ?? [])
-        .filter((d) => d.price <= (f.max_price ?? Infinity) && !blockedFor(user, d, f.exclude_allergens) && !(f.diet && rule(d, f.diet, [])))
+        .filter((d) => d.price <= f.max_price && !blockedFor(user, d, f.exclude_allergens) && !(f.diet && rule(d, f.diet, [])))
         .sort((a, b) => b.rating - a.rating)
         .filter((d) => { const name = d.name.replace(/ \((Regular|Large|Combo|Special)\)$/, ''); return !names.has(name) && names.add(name); })
         .slice(0, 3).map((d) => ({ dish_id: d.id, name: d.name, price: d.price, restaurant_name: restaurantOf(d.restaurant_id).name }));
@@ -101,18 +112,23 @@ export async function createCommerce(db: Db) {
     return {
       ...restaurantView(r),
       dishes: (menus.get(r.id) ?? []).map((d) => ({
-        ...dishView(d), eta_minutes: d.prep_minutes + travel, blocked_reason: blockedFor(user, d),
+        ...dishView(d), eta_minutes: d.prep_minutes + travel, blocked_reason: refusal(user, d)?.message ?? null,
       })),
     };
   }
 
-  /** The one gate every dish passes: when added, when previewed and again when ordered. */
-  function assertOrderable(user: User, d: Dish) {
+  function refusal(user: User, d: Dish): AppError | null {
     const r = restaurantOf(d.restaurant_id);
     const reason = blockedFor(user, d);
-    if (reason) fail('blocked_by_profile', `${d.name} (${d.id}) ${reason}. It cannot be ordered; suggest an alternative.`, 422);
-    if (!r.is_open) fail('restaurant_closed', `${r.name} is closed and cannot take orders.`, 409);
-    if (r.city !== user.city) fail('out_of_area', `${r.name} is in ${r.city}, but the delivery address is in ${user.city}.`, 422);
+    if (reason) return new AppError('blocked_by_profile', `${d.name} (${d.id}) ${reason}. It cannot be ordered; suggest an alternative.`, 422);
+    if (!r.is_open) return new AppError('restaurant_closed', `${r.name} is closed and cannot take orders.`, 409);
+    if (r.city !== user.city) return new AppError('out_of_area', `${r.name} is in ${r.city}, but the delivery address is in ${user.city}.`, 422);
+    return null;
+  }
+  /** The one gate every dish passes: when added, when previewed and again when ordered. */
+  function assertOrderable(user: User, d: Dish) {
+    const no = refusal(user, d);
+    if (no) throw no;
   }
 
   async function cart(user: User, q: Queryable = db) {

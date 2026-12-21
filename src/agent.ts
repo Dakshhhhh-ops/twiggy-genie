@@ -41,7 +41,7 @@ export function isYes(text: string) {
 /** "Jain food, gluten free" says enough to search, so the model may not answer it with a question. */
 export function mustSearch(text: string) {
   const said = statedLimits(text, { allergens: [] });
-  return /\b(food|dish|meal|lunch|dinner|breakfast|snack|dessert)\b/i.test(text) && !!(said.allergens.length || said.diet || said.budget);
+  return /\b(food|dish|meal|lunch|dinner|breakfast|snack|dessert|khana|nashta|meetha)\b/.test(plain(text)) && !!(said.allergens.length || said.diet || said.budget);
 }
 
 /** Cancelling needs the user's own word for it, and "please don't cancel" is not that. */

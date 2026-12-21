@@ -51,10 +51,14 @@ export function buildMcpServer(shop: Commerce, user: User) {
       max_eta_minutes: z.number().positive().optional().describe('Preparation plus travel'),
       min_spice: z.number().int().min(0).max(5).optional().describe('0 is not spicy, 5 is hottest; "spicy" means 3 or more'),
       max_spice: z.number().int().min(0).max(5).optional(),
+      sort: z.enum(['rating', 'price']).optional().describe('"price" puts the cheapest first; the default is best rated first'),
       limit: z.number().int().min(1).max(20).optional(),
     },
     outputSchema: {
-      restaurants: z.array(Restaurant.extend({ dishes: z.array(Dish) })), total_restaurants: z.number(), dishes_hidden_by_diet_or_allergens: z.number(),
+      restaurants: z.array(Restaurant.extend({
+        matching_dishes: z.number().describe('Only the first 5 are listed; use filters, sort or get_menu for the rest'), dishes: z.array(Dish),
+      })), total_restaurants: z.number(), dishes_hidden_by_diet_or_allergens: z.number(),
+      user_budget: z.number().nullable().describe('For the whole order, in rupees. Above it, the user is asked twice.'),
       note: z.string().nullable().describe('Why nothing was found'),
       alternatives: z.array(z.object({ dish_id: z.string(), name: z.string(), price: z.number(), restaurant_name: z.string() }))
         .describe('When the match is blocked for this user: dishes they can have from the same restaurants'),

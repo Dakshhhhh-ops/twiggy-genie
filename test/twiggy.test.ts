@@ -99,6 +99,7 @@ test('diets, allergies and meals inside the search words are understood', async 
   for (const r of restaurants) for (const d of r.dishes) assert.ok(d.jain_friendly && d.veg_type === 'veg' && !d.allergens.includes('gluten'), d.name);
   const asCuisine = await call('search_restaurants', { cuisine: 'Jain' });
   assert.ok(asCuisine.restaurants.length && asCuisine.restaurants.every((r: any) => r.dishes.every((d: any) => d.jain_friendly)));
+  assert.ok((await call('search_restaurants', { query: 'dosa no peanuts' })).restaurants.length);
   const chikki = await call('search_restaurants', { query: 'peanut chikki' });
   assert.ok(chikki.restaurants.every((r: any) => r.dishes.every((d: any) => d.name.startsWith('Peanut Chikki'))));
 });
@@ -247,8 +248,8 @@ test('the preview names allergens, and overlapping messages keep the limit', asy
 });
 
 test('code decides when there is enough to search on', () => {
-  for (const t of ['jain food, gluten free', 'a dessert under 150', 'vegetarian dinner without dairy']) assert.ok(mustSearch(t), t);
-  for (const t of ['something nice', 'make it two', 'I am allergic to soy', 'what food do you have']) assert.ok(!mustSearch(t), t);
+  for (const t of ['jain food, gluten free', 'a dessert under 150', 'vegetarian dinner without dairy', '300 ke andar khana', 'शाकाहारी हूँ, खाना चाहिए']) assert.ok(mustSearch(t), t);
+  for (const t of ['something nice', 'make it two', 'I am allergic to soy', 'what food do you have', 'kuch accha khana', 'anda nahi khata']) assert.ok(!mustSearch(t), t);
 });
 
 test('Genie shows a preview, and only the next plain yes orders', async () => {
@@ -314,6 +315,54 @@ test('old previews and a new budget cannot slip an order through', async () => {
   const { confirmation_id } = await call('preview_order');
   await fetch(`${base}/api/me`, { method: 'PUT', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify({ diet: 'nonveg', city: 'Bengaluru', budget: 100 }) });
   assert.equal((await call('place_order', { confirmation_id })).error, 'cart_changed');
+});
+
+test('everyday search words find dishes', async () => {
+  const { call } = await mcp({ diet: 'veg' });
+  const names = (r: any) => r.restaurants.flatMap((x: any) => x.dishes);
+  assert.equal((await call('search_restaurants', { query: 'eggless dessert' })).total_restaurants, (await call('search_restaurants', { cuisine: 'Desserts', exclude_allergens: ['egg'] })).total_restaurants);
+  const cheap = names(await call('search_restaurants', { query: 'dessert under 150' }));
+  assert.ok(cheap.length && cheap.every((d: any) => d.price <= 150));
+  const mild = names(await call('search_restaurants', { query: 'non-spicy dosa' }));
+  assert.ok(mild.every((d: any) => d.spice_level <= 2));
+  assert.equal((await call('search_restaurants', { query: 'veg food' })).total_restaurants, (await call('search_restaurants')).total_restaurants);
+  const least = Math.min(...all.filter((d) => d.city === 'Bengaluru' && d.is_open && d.veg_type === 'veg').map((d) => d.price));
+  assert.equal(names(await call('search_restaurants', { sort: 'price' }))[0].price, least);
+});
+
+test('diets and budgets in everyday words', () => {
+  const said = (t: string) => statedLimits(t, { allergens: [] });
+  for (const t of ['we are vegetarians', "I don't eat meat", 'I am a strict vegetarian', 'veg only', 'pure veg please', 'no non-veg please', "we're all vegetarian"]) assert.equal(said(t).diet, 'veg', t);
+  assert.deepEqual(said("I'm vegan"), { allergens: ['dairy'], diet: 'veg', budget: undefined });
+  for (const t of ["I'm not vegan", 'not a vegetarian, bring chicken']) assert.equal(said(t).diet, undefined, t);
+  for (const [t, want] of [['upto 300', 300], ['up to ₹300', 300], ['at most 300', 300], ['not more than 300', 300], ['under 1k', 1000], ['under 1.5k', 1500], ['up to 30 minutes', undefined], ['max 10 dishes', undefined], ['not under 300', undefined]] as const)
+    assert.equal(said(t).budget, want, t);
+});
+
+test('Hinglish budgets and diets', () => {
+  const said = (t: string) => statedLimits(t, { allergens: [] });
+  for (const [t, want] of [
+    ['300 ke andar', 300], ['₹300 ke andar kuch spicy', 300], ['300 rupaye tak', 300], ['₹90 tak', 90], ['1,500 se kam', 1500], ['teen sau ke andar', 300], ['dhai sau rupaye mein dosa', 250], ['do hazaar tak', 2000],
+    ['300 se zyada nahi', 300], ['mera budget 400 hai', 400], ['500 ka budget hai', 500], ['300 ke under 2 dosa', 300], ['३०० के अंदर', 300], ['तीन सौ रुपये तक', 300], ['300 के अंदर', 300],
+    ['30 minute ke andar', undefined], ['30 मिनट के अंदर', undefined], ['7:30 tak bhej do', undefined], ['8 tak aa jaye', undefined], ['within 1 hour', undefined], ['300 se zyada', undefined], ['do dosa', undefined], ['300 rupees max', 300], ['under 300 calories', undefined],
+  ] as const) assert.equal(said(t).budget, want, t);
+  for (const t of ['main shakahari hoon', 'mai pure veg hu', 'hum log veg hain', 'main sirf veg khata hoon', 'nonveg nahi khata', 'मैं शाकाहारी हूँ']) assert.equal(said(t).diet, 'veg', t);
+  for (const t of ['main shakahari nahi hoon', 'main non veg hoon', 'ye veg hai?', 'nonveg chalega', 'veg biryani', 'we are not jain', 'main jain nahi hoon']) assert.equal(said(t).diet, undefined, t);
+  assert.equal(said('मैं जैन हूँ').diet, 'jain');
+  assert.equal(statedLimits('main shakahari hoon', { allergens: ['egg'], diet: 'jain' }).diet, 'jain', 'never loosened');
+});
+
+test('search and menu tell the truth about what can be ordered', async () => {
+  const { call } = await mcp({ budget: 300 });
+  const biryani = await call('search_restaurants', { query: 'biryani' });
+  assert.match(biryani.note, /No restaurant in Bengaluru/, 'desserts from "Biryani Hub" are not biryani');
+  assert.equal(biryani.user_budget, 300);
+  assert.ok((await call('search_restaurants', { query: 'Chaat Hub 1' })).restaurants.some((r: any) => r.restaurant_id === 'R001'));
+  assert.ok((await call('search_restaurants', { query: 'no nuts dessert' })).restaurants.length);
+  const spice = async (query: string) => (await call('search_restaurants', { query })).restaurants.flatMap((r: any) => r.dishes.map((d: any) => d.spice_level));
+  assert.ok((await spice('spicy chicken')).every((s: number) => s >= 3) && (await spice('spicy chicken')).length);
+  assert.ok((await spice('dosa not spicy')).some((s: number) => s < 3));
+  assert.ok((await call('get_menu', { restaurant_id: 'r013' })).dishes.every((d: any) => d.blocked_reason));
 });
 
 test('too many logins are slowed down', async () => {
