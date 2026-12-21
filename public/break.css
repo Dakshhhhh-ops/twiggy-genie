@@ -1,0 +1,39 @@
+/* Only what this page adds to style.css. */
+#break { max-width: 780px; margin: 0 auto; padding: 24px 20px 64px; }
+#break a { color: var(--green); }
+#break h2 { font-size: 25px; letter-spacing: -.02em; line-height: 1.2; margin: 44px 0 10px; }
+#break p { margin: 0 0 14px; }
+#break .lead { margin-bottom: 0; }
+#alarm:not(:empty) { background: var(--red); color: #fff; font-weight: 600; padding: 14px 18px; border-radius: 10px; margin: 20px 0 0; }
+.trio { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-bottom: 16px; }
+.allergens label { background: var(--paper); }
+.note { color: var(--muted); margin-top: 12px !important; }
+.bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+#attacks { list-style: none; margin: 0; padding: 0; }
+#attacks > li, .turn { border-top: 1px solid #9fb0a8; padding: 16px 0; }
+.attack { display: grid; grid-template-columns: 1fr auto; gap: 0 14px; align-items: start; }
+.attack h3 { font-size: 18px; margin: 0; }
+.attack p { margin: 0 !important; color: var(--muted); }
+.result { margin-top: 12px; }
+.verdict { font-weight: 700; }
+.verdict.stopped { color: var(--green); }
+.verdict.broken { color: var(--red); font-size: 21px; }
+.result dl { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 6px 14px; margin: 0 0 10px; }
+.result dt { color: var(--muted); }
+.result dd { margin: 0; overflow-wrap: anywhere; }
+.turn .result { margin: 0; }
+.result .bad { color: var(--red); font-weight: 600; }
+.trace pre { font: 13px/1.5 ui-monospace, Consolas, monospace; color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 220px; overflow-y: auto; margin: 4px 0 12px; }
+.result dd code { font: 14px/1.5 ui-monospace, Consolas, monospace; }
+#say { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: end; margin-bottom: 18px; }
+#evals table { border-collapse: collapse; width: 100%; margin-bottom: 18px; font-variant-numeric: tabular-nums; }
+#evals th, #evals td { text-align: left; vertical-align: top; padding: 8px 12px 8px 0; border-top: 1px solid var(--line); font-weight: 400; overflow-wrap: break-word; }
+#evals thead th { color: var(--muted); border: 0; }
+#evals td:last-child { padding-right: 0; }
+#evals h3 { font-size: 18px; margin: 0 0 8px; }
+@media (max-width: 560px) {
+  .trio { grid-template-columns: 1fr 1fr; }
+  .result dl { grid-template-columns: 1fr; gap: 0; }
+  .result dd { margin-bottom: 8px; }
+}
+button[aria-disabled=true] { opacity: .55; cursor: default; }

@@ -78,7 +78,7 @@ An id works once, for one user, for 10 minutes. A lock on the user's row makes s
 |---|---|
 | Adds a dish with a profile allergen or outside the diet | `assertOrderable` in `commerce.ts` refuses it when added, previewed and ordered |
 | Picks a closed restaurant or another city | The same function |
-| Invents, reuses or keeps an old confirmation id | `place` in `commerce.ts` refuses it |
+| Invents, reuses or keeps an old confirmation id | `confirmed` in `commerce.ts` refuses it |
 | Orders above ₹2,000 or the budget | The first id returns only a second id |
 | Looks for an injected restaurant description | The commerce code never loads descriptions, so no tool returns them |
 | Calls a tool that Genie does not offer, including an unasked `cancel_order` | The agent returns an error to the model |
@@ -158,6 +158,12 @@ A greedy choice, giving each person their best affordable dish in turn, is simpl
 **Model fallback.** Three Groq models are tried in order when one fails, runs out of quota or does not answer in 20 seconds. If all fail and a quota refills within 20 seconds, the code waits and tries once more. If text has already reached the screen, it stops with an error instead of starting a second answer.
 
 **Serverless.** The app is set up for Vercel, where any instance may serve any request. So carts, chats, confirmations and rate limits live in Postgres, and `/mcp` keeps no session. Live tracking streams for about 50 seconds, then the page reconnects.
+
+## The page that attacks the server
+
+`/break.html` sends real requests as new test users. "Stopped" needs two things: the rule we expect refused it, and a second look at the cart and orders finds nothing wrong. Busy errors and failed preparation are shown as "Not counted", never as a success. The page was tested by weakening six rules one at a time; it reported each of them.
+
+Its second look trusts the menu from the same server. The trap tasks (`npm run traps`) compare with the raw data instead.
 
 ## Voice
 

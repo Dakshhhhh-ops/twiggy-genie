@@ -55,6 +55,9 @@ header strong { font-size: 21px; letter-spacing: -.02em; }
 .confirm { display: flex; gap: 8px; }
 #ideas { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 24px 14px; }
 #ideas:empty { display: none; }
+#ideas p { width: 100%; margin: 0; }
+#ideas a, .aside, .aside a { color: var(--muted); }
+#ideas a { font-size: 14px; }
 #composer { display: flex; gap: 8px; padding: 14px; border-top: 1px solid var(--line); }
 #mic { display: grid; place-items: center; padding: 9px 12px; }
 #mic[aria-pressed=true] { background: var(--red); border-color: var(--red); color: #fff; animation: listening 1.2s infinite alternate; }

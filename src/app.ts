@@ -9,6 +9,7 @@ import { createCommerce } from './commerce.ts';
 import type { Db } from './db.ts';
 import { createLlm, type Llm } from './llm.ts';
 import { buildMcpServer } from './mcp.ts';
+import { evalResults } from './results.ts';
 import { AppError, DIETS, parseAllergens } from './rules.ts';
 import { DinerInput, type Who } from './table.ts';
 
@@ -62,6 +63,8 @@ export async function createApp(db: Db, llm: Llm = createLlm()) {
   }
 
   app.get('/api/health', (_req, res) => { res.json({ ok: true }); });
+
+  app.get('/api/evals', async (_req, res) => { res.json(await evalResults()); });
 
   // Contest contract: a fresh user with this profile, and a token for /mcp.
   app.post('/api/eval/token', async (req, res) => {
