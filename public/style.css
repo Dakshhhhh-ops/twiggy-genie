@@ -56,6 +56,15 @@ header strong { font-size: 21px; letter-spacing: -.02em; }
 #ideas { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 24px 14px; }
 #ideas:empty { display: none; }
 #composer { display: flex; gap: 8px; padding: 14px; border-top: 1px solid var(--line); }
+#mic { display: grid; place-items: center; padding: 9px 12px; }
+#mic[aria-pressed=true] { background: var(--red); border-color: var(--red); color: #fff; animation: listening 1.2s infinite alternate; }
+@keyframes listening { to { box-shadow: 0 0 0 5px #b3261e40; } }
+@media (prefers-reduced-motion: reduce) { #mic { animation: none !important; } }
+#voice { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 0 14px 12px; font-size: 14px; color: var(--muted); }
+#voice-status { flex: 1 1 260px; }
+#voice-lang { width: auto; padding: 4px 8px; }
+#read-aloud { font-weight: 400; }
+#read-aloud input { accent-color: var(--green); }
 
 aside { display: flex; flex-direction: column; gap: 16px; overflow-y: auto; min-height: 0; }
 aside section { background: var(--paper); border-radius: 18px; padding: 20px; }

@@ -14,6 +14,8 @@ Order food from any AI assistant, over MCP. Built for the India AI Open, Round 2
 | M6 Evals | Runner, grader and 19 trap tasks done; full results are being collected |
 | G1 Streaming with tool trace, G3 live tracking | Done |
 | G2 Memory of past orders | Built, not yet tested with a real model |
+| Bonus: Hinglish | Allergies, diets, budgets, yes and cancel are understood in Hindi words, in Latin or Devanagari letters |
+| Bonus: voice | Built with the browser's own speech support. Tested with simulated speech, not yet with a real microphone |
 | Deployment | Set up for Vercel with Postgres, not live yet |
 
 ## Run it
@@ -60,9 +62,16 @@ The server cannot see whether a third-party assistant really asked its user befo
 - It asks one question when the request has no usable clue, and otherwise picks a dish and shows a preview.
 - Free models have small quotas, so Genie moves to the next model when one is used up.
 
+## Voice
+
+Tap the mic, choose the language and speak. Replies to spoken messages are read aloud; a tick box does this for every reply.
+While an order may be waiting for a yes, spoken words are only put in the box and never sent without a tap, so a voice in the room cannot order.
+The browser turns speech into text and may use its own online service for it. Our server only gets the text.
+
 ## AI usage log
 
 | Date | Tool | Used for |
 |---|---|---|
 | 21 Dec 2026 | Claude Code | Wrote the backend, MCP server, tests and this README from the contest brief |
 | 21 Dec 2026 | Claude Code | Wrote the Genie agent and web page, and tested them in a browser and with real models |
+| 21 Dec 2026 | Claude Code | Wrote the evals, trap tasks, Hinglish and voice. A separate Claude agent attacked the finished app; its findings, such as an allergy lost beside an unknown word, were fixed |

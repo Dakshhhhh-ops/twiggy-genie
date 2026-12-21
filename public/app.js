@@ -1,3 +1,5 @@
+import { canListen, canSpeak, finishListening, hush, listen, listening, speak } from './voice.js';
+
 const $ = (id) => document.getElementById(id);
 const DIETS = { veg: 'Vegetarian', jain: 'Jain', eggetarian: 'Eggetarian', nonveg: 'Non-vegetarian' };
 const STAGES = { PLACED: 'Placed', ACCEPTED: 'Accepted', PREPARING: 'Being prepared', OUT_FOR_DELIVERY: 'Out for delivery', DELIVERED: 'Delivered' };
@@ -8,6 +10,8 @@ let user = null;
 let mode = 'guest';
 let busy = false;
 let tracking = null;
+let mayConfirm = true; // a yes could place an order now, or we cannot be sure; speech is then never sent without a tap
+let heard = false; // the text in the box was spoken
 
 /** Builds elements with textContent, so text from the server or the model can never become HTML. */
 function el(tag, props = {}, ...children) {
@@ -75,6 +79,7 @@ $('account').addEventListener('submit', async (e) => {
 });
 
 $('who').addEventListener('click', () => {
+  stopVoice();
   const f = $('account');
   f.city.value = user.city;
   f.diet.value = user.diet;
@@ -90,6 +95,7 @@ $('close-profile').addEventListener('click', () => { $('welcome').hidden = true;
 
 function logout() {
   tracking?.abort();
+  stopVoice();
   localStorage.removeItem('token');
   token = user = null;
   $('log').replaceChildren();
@@ -109,6 +115,7 @@ async function openShop() {
   $('log').replaceChildren();
   chat.messages.forEach((m) => bubble(m.role, m.content));
   if (!chat.messages.length) greet();
+  mayConfirm = chat.messages.length > 0; // the saved chat may end in a question the page no longer shows
   showCart(cart);
   $('tracker').replaceChildren();
   if (orders[0] && !['DELIVERED', 'CANCELLED'].includes(orders[0].status)) track(orders[0]);
@@ -130,7 +137,10 @@ function greet() {
 
 async function send(text) {
   if (busy || !text.trim()) return;
-  busy = true;
+  busy = mayConfirm = true;
+  if (heard) $('message').value = '';
+  const aloud = heard || $('read-aloud').firstChild.checked;
+  stopVoice();
   $('ideas').replaceChildren();
   document.querySelectorAll('.confirm').forEach((c) => c.remove());
   bubble('user', text);
@@ -138,7 +148,7 @@ async function send(text) {
   const label = el('summary', { textContent: 'Thinking' });
   const trace = el('details', { className: 'trace' }, label, steps);
   $('log').append(trace);
-  let reply = null, preview = null;
+  let reply = null, preview = null, finished = false;
   const down = () => { $('log').scrollTop = $('log').scrollHeight; };
   try {
     for await (const e of events(await api('/api/chat', { method: 'POST', body: { message: text } }))) {
@@ -153,10 +163,10 @@ async function send(text) {
       if (e.type === 'error') { reply?.remove(); reply = bubble('error', e.message); }
       if (e.type === 'preview') preview = e;
       if (e.type === 'order') track(e.order);
-      if (e.type === 'cart') showCart(e.cart);
+      if (e.type === 'cart') { showCart(e.cart); finished = true; } // always the last event
       down();
     }
-  } catch (err) { bubble('error', err.message); }
+  } catch (err) { reply = bubble('error', err.message); }
   const n = steps.children.length;
   if (n) label.textContent = `${n} tool call${n > 1 ? 's' : ''}`;
   else trace.remove();
@@ -166,7 +176,9 @@ async function send(text) {
       el('button', { textContent: 'Not yet', onclick: (e) => { e.target.parentNode.remove(); $('message').focus(); } })));
   }
   down();
+  mayConfirm = !!preview || !finished;
   busy = false;
+  if (aloud && reply) speak(reply.textContent);
 }
 $('composer').addEventListener('submit', (e) => {
   e.preventDefault();
@@ -176,10 +188,46 @@ $('composer').addEventListener('submit', (e) => {
 });
 $('new-chat').addEventListener('click', async () => {
   if (busy) return;
+  stopVoice();
   await api('/api/chat', { method: 'DELETE' });
+  mayConfirm = false;
   $('log').replaceChildren();
   greet();
 });
+
+// Voice
+
+const HINT = canListen ? 'Tap the mic to speak. Your browser may send the audio to its own speech service.'
+  : 'Voice input needs Chrome, Edge or Safari on a secure (https) page. You can type instead.';
+function showVoice(status = HINT) {
+  $('voice-status').textContent = status;
+  $('mic').setAttribute('aria-pressed', listening());
+}
+function stopVoice() {
+  hush();
+  heard = false;
+  showVoice();
+}
+$('mic').hidden = $('voice-lang').hidden = !canListen;
+$('read-aloud').hidden = !canSpeak;
+showVoice();
+
+$('mic').addEventListener('click', () => {
+  if (listening()) return finishListening();
+  const box = $('message'), typed = heard ? '' : box.value.trim();
+  const fill = (text) => { box.value = `${typed} ${text}`.trim(); };
+  heard = false;
+  listen($('voice-lang').value, fill, (text, problem) => {
+    fill(text);
+    heard = !!text;
+    if (problem) return showVoice(problem);
+    if (busy || mayConfirm) return showVoice(`I heard: "${text}". Nothing is sent yet. If it is right, tap Send.`);
+    send(box.value);
+  });
+  if (listening()) showVoice('Listening. Tap the mic again when you are done.');
+});
+$('message').addEventListener('input', stopVoice);
+$('read-aloud').addEventListener('change', (e) => { if (e.target.checked) speak(' '); else hush(); }); // iOS needs a first word during a tap
 
 // Cart
 

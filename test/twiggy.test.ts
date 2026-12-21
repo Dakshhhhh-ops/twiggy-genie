@@ -396,6 +396,13 @@ test('a broken tool call is not kept in the chat', async () => {
   assert.ok(seen.at(-1)!.messages.every((m: any) => (m.tool_calls ?? []).every((c: any) => JSON.parse(c.function.arguments))));
 });
 
+test('a preview read aloud keeps the allergens and leaves out the address', async () => {
+  (globalThis as any).window ??= {};
+  const { spoken } = await import(new URL('../public/voice.js', import.meta.url).href);
+  const said = spoken('1 x Lemon Rice (Regular) from Hub 1, ₹1,343, about 38 minutes, to Flat 4, M.G. Road, Pune. Contains peanut, tree nut. Note: The total of ₹1,343 is above the budget of ₹300. Reply yes to place this order.');
+  assert.equal(said, '1 Lemon Rice Regular from Hub 1, 1,343 rupees, about 38 minutes. Contains peanut, tree nut. Note: The total of 1,343 rupees is above the budget of 300 rupees. Check the screen, then tap the green button to order.');
+});
+
 test('too many logins are slowed down', async () => {
   const tries = [];
   for (let i = 0; i < 11; i++) tries.push((await post('/api/login', { email: 'b@example.com', password: 'x' })).status);

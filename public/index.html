@@ -74,8 +74,16 @@
       <div id="ideas"></div>
       <form id="composer">
         <input id="message" aria-label="Message" maxlength="1000" autocomplete="off" placeholder="Something spicy under ₹300, no peanuts">
+        <button type="button" id="mic" aria-label="Speak your order" aria-pressed="false" hidden>
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+        </button>
         <button class="primary">Send</button>
       </form>
+      <div id="voice">
+        <span id="voice-status" role="status"></span>
+        <select id="voice-lang" aria-label="Language you speak" hidden><option value="en-IN">English, Hinglish</option><option value="hi-IN">हिन्दी</option></select>
+        <label id="read-aloud" hidden><input type="checkbox"> Read replies aloud</label>
+      </div>
     </section>
     <aside>
       <section id="cart" aria-label="Your cart" aria-live="polite"></section>
