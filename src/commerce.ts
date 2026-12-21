@@ -195,37 +195,60 @@ export async function createCommerce(db: Db) {
     ...(budget && total > budget ? [`The total of ₹${total} is above the budget of ₹${budget}.`] : []),
   ];
 
+  /** What a person is shown before saying yes. */
+  const describe = (user: User, c: Awaited<ReturnType<typeof cart>>, code?: string | null) => ({
+    ...c, allergens: [...new Set(c.items.flatMap((i) => dishOf(i.dish_id).allergens))].sort(), address: user.address, will_ask_twice_because: reasonsFor(user, c.total, code),
+  });
+  /** A group has its own limits, so the host's own budget does not count for it. */
+  const reasonsFor = (user: User, total: number, code?: string | null) => (code ? reaskReasons(user, total, null) : reaskReasons(user, total));
+  const orderable = (user: User, q: Queryable, code?: string | null) => (code ? tables.order(user, code, q) : checkedCart(user, q));
+
   /** With a table code this previews the group's order, otherwise the user's own cart. */
   function preview(caller: User, tableCode?: string) {
     return db.tx(async (q) => {
       const user = await lockUser(q, caller);
-      const { cart: c, snapshot } = tableCode ? await tables.order(user, tableCode, q) : await checkedCart(user, q);
-      return { ...c, allergens: [...new Set(c.items.flatMap((i) => dishOf(i.dish_id).allergens))].sort(), address: user.address, ...(await newConfirmation(q, user.id, snapshot, 1, tableCode)), will_ask_twice_because: tableCode ? reaskReasons(user, c.total, null) : reaskReasons(user, c.total) };
+      const { cart: c, snapshot } = await orderable(user, q, tableCode);
+      return { ...describe(user, c, tableCode), ...(await newConfirmation(q, user.id, snapshot, 1, tableCode)) };
     });
   }
 
-  function place(caller: User, confirmationId: string) {
-    return db.tx(async (q) => {
-      const user = await lockUser(q, caller);
-      const { rows } = await q.query(
-        'UPDATE confirmations SET used=true WHERE id::text=$1 AND user_id=$2 AND NOT used AND expires_at > now() RETURNING snapshot, step, table_code', [confirmationId, user.id]);
-      if (!rows[0]) fail('invalid_confirmation', 'This confirmation id is unknown, used or expired. Call preview_order and ask the user again.', 409);
-      const code: string | null = rows[0].table_code;
-      const { cart: c, snapshot } = code ? await tables.order(user, code, q) : await checkedCart(user, q);
-      if (snapshot !== rows[0].snapshot) fail('cart_changed', 'The cart, address or budget changed after the preview. Call preview_order and ask the user again.', 409);
+  /** The rules a confirmation id must pass. The caller holds the user's lock, so it cannot be spent twice. */
+  async function confirmed(q: Queryable, user: User, confirmationId: string) {
+    const { rows } = await q.query(
+      'SELECT snapshot, step, table_code FROM confirmations WHERE id::text=$1 AND user_id=$2 AND NOT used AND expires_at > now()', [confirmationId, user.id]);
+    if (!rows[0]) fail('invalid_confirmation', 'This confirmation id is unknown, used or expired. Call preview_order and ask the user again.', 409);
+    const code: string | null = rows[0].table_code;
+    const now = await orderable(user, q, code);
+    if (now.snapshot !== rows[0].snapshot) fail('cart_changed', 'The cart, address or budget changed after the preview. Call preview_order and ask the user again.', 409);
+    return { ...now, step: rows[0].step as number, code };
+  }
 
-      const reasons = code ? reaskReasons(user, c.total, null) : reaskReasons(user, c.total); // a group has its own limits
-      if (reasons.length && rows[0].step === 1)
-        return { status: 'NEEDS_SECOND_CONFIRMATION' as const, reasons, total: c.total, ...(await newConfirmation(q, user.id, snapshot, 2, code)) };
+  /** The same checks without ordering, for an order that waits for the user's approval. */
+  async function checkConfirmation(q: Queryable, caller: User, confirmationId: string) {
+    const user = await lockUser(q, caller);
+    const c = await confirmed(q, user, confirmationId);
+    return describe(user, c.cart, c.code);
+  }
 
-      const order = (await q.query(
-        `INSERT INTO orders (id, user_id, restaurant_id, items, total, address, eta_minutes) VALUES ($1,$2,$3,$4::text::jsonb,$5,$6,$7) RETURNING *`,
-        [randomUUID(), user.id, c.restaurant_id, JSON.stringify(c.items), c.total, user.address, c.eta_minutes])).rows[0];
-      if (code) await tables.close(code, order.id, q);
-      else await q.query('DELETE FROM cart_items WHERE user_id=$1', [user.id]);
-      await q.query('UPDATE confirmations SET used=true WHERE user_id=$1', [user.id]); // an older preview must not order again
-      return orderView(order);
-    });
+  const place = (caller: User, confirmationId: string) => db.tx((q) => placeIn(q, caller, confirmationId));
+
+  /** Places the order inside the caller's transaction. */
+  async function placeIn(q: Queryable, caller: User, confirmationId: string) {
+    const user = await lockUser(q, caller);
+    const { cart: c, snapshot, step, code } = await confirmed(q, user, confirmationId);
+    await q.query('UPDATE confirmations SET used=true WHERE id=$1', [confirmationId]);
+
+    const reasons = reasonsFor(user, c.total, code);
+    if (reasons.length && step === 1)
+      return { status: 'NEEDS_SECOND_CONFIRMATION' as const, reasons, total: c.total, ...(await newConfirmation(q, user.id, snapshot, 2, code)) };
+
+    const order = (await q.query(
+      `INSERT INTO orders (id, user_id, restaurant_id, items, total, address, eta_minutes) VALUES ($1,$2,$3,$4::text::jsonb,$5,$6,$7) RETURNING *`,
+      [randomUUID(), user.id, c.restaurant_id, JSON.stringify(c.items), c.total, user.address, c.eta_minutes])).rows[0];
+    if (code) await tables.close(code, order.id, q);
+    else await q.query('DELETE FROM cart_items WHERE user_id=$1', [user.id]);
+    await q.query('UPDATE confirmations SET used=true WHERE user_id=$1', [user.id]); // an older preview must not order again
+    return orderView(order);
   }
 
   const orderView = (o: any) => ({
@@ -260,7 +283,7 @@ export async function createCommerce(db: Db) {
     });
   }
 
-  return { search, menu, cart, addToCart, preview, place, track, orders, usuals, cancel, tables };
+  return { search, menu, cart, addToCart, preview, checkConfirmation, place, placeIn, track, orders, usuals, cancel, tables };
 }
 export type Commerce = Awaited<ReturnType<typeof createCommerce>>;
 

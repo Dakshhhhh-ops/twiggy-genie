@@ -8,10 +8,12 @@ const SCHEMA = `
 CREATE TABLE IF NOT EXISTS users (
   id uuid PRIMARY KEY, email text UNIQUE, password_hash text,
   address text NOT NULL, city text NOT NULL, lat float8 NOT NULL, lng float8 NOT NULL,
-  diet text NOT NULL, allergens jsonb NOT NULL, budget int,
+  diet text NOT NULL, allergens jsonb NOT NULL, budget int, ask_first boolean NOT NULL DEFAULT true,
   created_at timestamptz NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS tokens (
-  hash text PRIMARY KEY, user_id uuid NOT NULL REFERENCES users ON DELETE CASCADE, expires_at timestamptz NOT NULL);
+  hash text PRIMARY KEY, user_id uuid NOT NULL REFERENCES users ON DELETE CASCADE, expires_at timestamptz NOT NULL,
+  scope text NOT NULL CHECK (scope IN ('web', 'assistant', 'eval')), name text,
+  token_id uuid NOT NULL UNIQUE DEFAULT gen_random_uuid(), created_at timestamptz NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS restaurants (
   id text PRIMARY KEY, name text NOT NULL, city text NOT NULL, cuisine text NOT NULL, description text NOT NULL,
   lat float8 NOT NULL, lng float8 NOT NULL, rating float8 NOT NULL, open_hours text NOT NULL,
@@ -30,6 +32,11 @@ CREATE TABLE IF NOT EXISTS orders (
   id uuid PRIMARY KEY, user_id uuid NOT NULL REFERENCES users ON DELETE CASCADE, restaurant_id text NOT NULL REFERENCES restaurants,
   items jsonb NOT NULL, total int NOT NULL, address text NOT NULL, eta_minutes int NOT NULL,
   placed_at timestamptz NOT NULL DEFAULT now(), cancelled_at timestamptz);
+CREATE TABLE IF NOT EXISTS approvals (
+  id uuid PRIMARY KEY, user_id uuid NOT NULL REFERENCES users ON DELETE CASCADE,
+  token_id uuid NOT NULL REFERENCES tokens (token_id) ON DELETE CASCADE, confirmation_id uuid NOT NULL REFERENCES confirmations,
+  preview jsonb NOT NULL, status text NOT NULL DEFAULT 'WAITING', reason text, order_id uuid REFERENCES orders,
+  created_at timestamptz NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS chats (
   user_id uuid PRIMARY KEY REFERENCES users ON DELETE CASCADE, messages jsonb NOT NULL, pending text, limits jsonb NOT NULL);
 CREATE TABLE IF NOT EXISTS tables (
@@ -39,7 +46,8 @@ CREATE TABLE IF NOT EXISTS diners (
   id uuid PRIMARY KEY, code text NOT NULL REFERENCES tables ON DELETE CASCADE, key_hash text, name text NOT NULL,
   diet text NOT NULL, allergens jsonb NOT NULL, budget int, craving text NOT NULL, joined_at timestamptz NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS hits (key text PRIMARY KEY, n int NOT NULL, resets_at timestamptz NOT NULL);
-CREATE INDEX IF NOT EXISTS orders_by_user ON orders (user_id, placed_at DESC);`;
+CREATE INDEX IF NOT EXISTS orders_by_user ON orders (user_id, placed_at DESC);
+CREATE INDEX IF NOT EXISTS approvals_by_user ON approvals (user_id, created_at DESC);`;
 
 /** Postgres when a URL is given, otherwise an in-process Postgres (PGlite) for development and tests. */
 export async function openDb(url?: string): Promise<Db> {

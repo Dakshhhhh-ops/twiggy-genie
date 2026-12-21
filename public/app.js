@@ -1,3 +1,4 @@
+import { setUpApprovals } from './approvals.js';
 import { canListen, canSpeak, finishListening, hush, listen, listening, speak } from './voice.js';
 import { el, events } from './lib.js';
 
@@ -80,6 +81,7 @@ $('close-profile').addEventListener('click', () => { $('welcome').hidden = true;
 
 function logout() {
   tracking?.abort();
+  approvals.stop();
   stopVoice();
   localStorage.removeItem('token');
   token = user = null;
@@ -105,7 +107,16 @@ async function openShop() {
   $('tracker').replaceChildren();
   if (orders[0] && !['DELIVERED', 'CANCELLED'].includes(orders[0].status)) track(orders[0]);
   $('message').focus();
+  approvals.start(user).catch((err) => bubble('error', err.message));
 }
+
+// Orders an outside assistant asks for
+
+const approvals = setUpApprovals({ el, api, json, events, onOrder: async (order) => {
+  track(order);
+  bubble('assistant', `Approved. Order placed with ${order.restaurant_name}: ₹${order.total}.`);
+  showCart(await json('/api/cart'));
+} });
 
 // Chat
 

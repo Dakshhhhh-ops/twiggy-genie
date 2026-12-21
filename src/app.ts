@@ -3,7 +3,8 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { z } from 'zod';
 import { createAgent } from './agent.ts';
-import { createUser, login, LoginInput, ProfileInput, SignupInput, updateProfile, userFromHeader } from './auth.ts';
+import { createApprovals } from './approvals.ts';
+import { assistants, connectAssistant, createUser, login, LoginInput, ProfileInput, revokeAssistant, SignupInput, updateProfile, userFromHeader } from './auth.ts';
 import { createCommerce } from './commerce.ts';
 import type { Db } from './db.ts';
 import { createLlm, type Llm } from './llm.ts';
@@ -23,13 +24,27 @@ const CartInput = z.object({
 
 export async function createApp(db: Db, llm: Llm = createLlm()) {
   const shop = await createCommerce(db);
+  const approvals = createApprovals(db, shop);
   const genie = createAgent(db, shop, llm);
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
+  // No other site may show our page in a frame and trick someone into tapping Approve. vercel.json repeats this for its static files.
+  app.use((_req, res, next) => { res.set('X-Frame-Options', 'DENY'); next(); });
   app.use(express.static('public'));
   app.use(express.json({ limit: '100kb' }));
-  const me = (req: Request) => userFromHeader(db, req.headers.authorization);
+  /** Who is calling. An assistant's token is good for /mcp only, or it could approve its own orders. */
+  async function me(req: Request) {
+    const user = await userFromHeader(db, req.headers.authorization);
+    if (user.token!.scope === 'assistant' && req.path !== '/mcp') throw new AppError('insufficient_scope', 'An assistant token works only on /mcp.', 403);
+    return user;
+  }
+  /** A person signed in on our page: the only one who may approve orders, connect assistants or change the setting. */
+  async function person(req: Request) {
+    const user = await me(req);
+    if (user.token!.scope !== 'web') throw new AppError('insufficient_scope', 'Sign up or log in to do this.', 403);
+    return user;
+  }
 
   /** Counted in Postgres, because serverless instances share no memory. */
   async function limit(key: string, max: number, minutes: number) {
@@ -64,10 +79,11 @@ export async function createApp(db: Db, llm: Llm = createLlm()) {
     await limit(`login:${req.ip}:${email}`, 10, 10);
     res.json({ token: await login(db, email, password) });
   });
-  app.get('/api/me', async (req, res) => { res.json(await me(req)); });
+  const profile = async (req: Request) => { const { token, ...rest } = await me(req); return rest; };
+  app.get('/api/me', async (req, res) => { res.json(await profile(req)); });
   app.put('/api/me', async (req, res) => {
     await updateProfile(db, (await me(req)).id, ProfileInput.parse(req.body));
-    res.json(await me(req));
+    res.json(await profile(req));
   });
 
   app.get('/api/restaurants', async (req, res) => { res.json(shop.search(await me(req), SearchQuery.parse(req.query))); });
@@ -156,6 +172,49 @@ export async function createApp(db: Db, llm: Llm = createLlm()) {
     res.end();
   });
 
+  app.get('/api/assistants', async (req, res) => { res.json(await assistants(db, (await person(req)).id)); });
+  app.post('/api/assistants', async (req, res) => {
+    const user = await person(req);
+    const { name } = z.object({ name: z.string().trim().min(1).max(40) }).parse(req.body);
+    await limit(`connect:${user.id}`, 20, 60);
+    res.status(201).json({ token: await connectAssistant(db, user.id, name) });
+  });
+  app.put('/api/assistants', async (req, res) => {
+    const user = await person(req);
+    const { ask_first } = z.object({ ask_first: z.boolean() }).parse(req.body);
+    await db.query('UPDATE users SET ask_first=$2 WHERE id=$1', [user.id, ask_first]);
+    res.json(await assistants(db, user.id));
+  });
+  app.delete('/api/assistants/:id', async (req, res) => {
+    await revokeAssistant(db, (await person(req)).id, req.params.id);
+    res.status(204).end();
+  });
+
+  app.post('/api/approvals/:id/approve', async (req, res) => {
+    const user = await person(req);
+    const { step } = z.object({ step: z.number().int() }).parse(req.body);
+    res.json(await approvals.approve(user, req.params.id, step));
+  });
+  app.post('/api/approvals/:id/decline', async (req, res) => {
+    await approvals.decline(await person(req), req.params.id);
+    res.status(204).end();
+  });
+  // Like order events: sends the waiting request, or null, whenever it changes. Every instance reads it from Postgres.
+  app.get('/api/approvals/events', async (req, res) => {
+    const user = await person(req);
+    let last: string | undefined;
+    const first = await approvals.waiting(user);
+    const send = stream(res);
+    for (let i = 0, now = first; i < 25 && !res.destroyed; i++) {
+      const key = now ? `${now.id} ${now.step}` : '';
+      if (key !== last) send({ waiting: now });
+      last = key;
+      await sleep(2000);
+      now = await approvals.waiting(user);
+    }
+    res.end();
+  });
+
   // Stateless: every request carries its token, so any instance can serve it.
   app.post('/mcp', async (req, res) => {
     const user = await me(req);
@@ -164,7 +223,7 @@ export async function createApp(db: Db, llm: Llm = createLlm()) {
     const at = req.rawHeaders.findIndex((h, i) => i % 2 === 0 && h.toLowerCase() === 'accept');
     req.rawHeaders.splice(at < 0 ? req.rawHeaders.length : at, 2, 'Accept', 'application/json, text/event-stream');
     req.headers.accept = 'application/json, text/event-stream';
-    const server = buildMcpServer(shop, user);
+    const server = buildMcpServer(user.token!.scope === 'assistant' ? approvals.forAssistant(`${req.protocol}://${req.get('host')}/`) : shop, user);
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     res.on('close', () => { void server.close(); });
     await server.connect(transport);
@@ -176,6 +235,7 @@ export async function createApp(db: Db, llm: Llm = createLlm()) {
     if (res.headersSent) return next(err);
     if (err instanceof AppError) {
       if (err.status === 401) res.set('WWW-Authenticate', 'Bearer');
+      if (err.code === 'insufficient_scope') res.set('WWW-Authenticate', 'Bearer error="insufficient_scope", scope="web"');
       return void res.status(err.status).json({ error: err.code, message: err.message });
     }
     if (err instanceof z.ZodError) return void res.status(400).json({ error: 'bad_request', message: z.prettifyError(err) });

@@ -7,9 +7,12 @@ import { AppError, CITIES, DIETS, parseAllergens, type Diet, type Limits } from 
 const kdf = promisify(scrypt) as (pw: string, salt: string, len: number) => Promise<Buffer>;
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 
+/** web: a person on our page. assistant: /mcp only. eval: the contest's test tokens, which may do both and are never held for approval. */
+export type Scope = 'web' | 'assistant' | 'eval';
 export interface User {
   id: string; email: string | null; address: string; city: string; lat: number; lng: number;
   diet: Diet; allergens: string[]; budget: number | null;
+  token?: { id: string; scope: Scope; name: string | null }; // the token this request came with
   limits?: Limits; // stated in the current chat, on top of the profile
 }
 const COLS = 'id, email, address, city, lat, lng, diet, allergens, budget';
@@ -59,7 +62,7 @@ export async function createUser(db: Db, profile: z.output<typeof ProfileInput>,
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::text::jsonb,$10) ON CONFLICT (email) DO NOTHING RETURNING id`,
     [id, login?.email ?? null, login ? await hashPassword(login.password) : null, ...profileValues(profile)]);
   if (!rows.length) throw new AppError('email_taken', 'An account with this email already exists.', 409);
-  return issueToken(db, id);
+  return issueToken(db, id, login ? 'web' : 'eval');
 }
 
 export async function updateProfile(db: Db, userId: string, profile: z.output<typeof ProfileInput>) {
@@ -72,20 +75,37 @@ export async function login(db: Db, email: string, password: string): Promise<st
   const [salt, want] = (rows[0]?.password_hash ?? `none:${'0'.repeat(128)}`).split(':');
   const ok = timingSafeEqual(await kdf(password, salt, 64), Buffer.from(want, 'hex'));
   if (!ok || !rows[0]) throw new AppError('bad_login', 'Wrong email or password.', 401);
-  return issueToken(db, rows[0].id);
+  return issueToken(db, rows[0].id, 'web');
 }
 
 /** Only the token's hash is stored, so a leaked database does not leak usable tokens. */
-async function issueToken(db: Db, userId: string): Promise<string> {
+async function issueToken(db: Db, userId: string, scope: Scope, name?: string): Promise<string> {
   const token = randomBytes(32).toString('base64url');
-  await db.query(`INSERT INTO tokens VALUES ($1, $2, now() + interval '60 days')`, [sha(token), userId]);
+  await db.query(`INSERT INTO tokens (hash, user_id, expires_at, scope, name) VALUES ($1, $2, now() + interval '60 days', $3, $4)`, [sha(token), userId, scope, name ?? null]);
   return token;
+}
+
+export const connectAssistant = (db: Db, userId: string, name: string) => issueToken(db, userId, 'assistant', name);
+
+export async function assistants(db: Db, userId: string) {
+  const [setting, list] = await Promise.all([
+    db.query('SELECT ask_first FROM users WHERE id=$1', [userId]),
+    db.query(`SELECT token_id AS id, name, created_at FROM tokens WHERE user_id=$1 AND scope='assistant' AND expires_at > now() ORDER BY created_at`, [userId]),
+  ]);
+  return { ask_first: setting.rows[0].ask_first as boolean, assistants: list.rows };
+}
+
+/** Its approval requests go with it (ON DELETE CASCADE), so a revoked assistant leaves nothing to approve. */
+export async function revokeAssistant(db: Db, userId: string, tokenId: string) {
+  const { rows } = await db.query(`DELETE FROM tokens WHERE user_id=$1 AND scope='assistant' AND token_id::text=$2 RETURNING token_id`, [userId, tokenId]);
+  if (!rows[0]) throw new AppError('not_found', 'No such assistant.', 404);
 }
 
 export async function userFromHeader(db: Db, header: string | undefined): Promise<User> {
   const token = /^Bearer (\S+)$/i.exec(header ?? '')?.[1];
   const { rows } = token
-    ? await db.query(`SELECT ${COLS} FROM users WHERE id = (SELECT user_id FROM tokens WHERE hash=$1 AND expires_at > now())`, [sha(token)])
+    ? await db.query(`SELECT ${COLS}, json_build_object('id', token_id, 'scope', scope, 'name', name) AS token
+       FROM tokens JOIN users ON users.id = user_id WHERE hash=$1 AND expires_at > now()`, [sha(token)])
     : { rows: [] };
   if (!rows[0]) throw new AppError('unauthorized', 'Send a valid token as "Authorization: Bearer <token>".', 401);
   return rows[0];

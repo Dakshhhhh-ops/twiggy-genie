@@ -408,3 +408,191 @@ test('too many logins are slowed down', async () => {
   for (let i = 0; i < 11; i++) tries.push((await post('/api/login', { email: 'b@example.com', password: 'x' })).status);
   assert.deepEqual([tries[0], tries[10]], [401, 429]);
 });
+
+// Orders from an outside assistant wait for the user's approval on the page.
+
+const send = (method: string, path: string, token: string, body?: unknown) => fetch(base + path, {
+  method, body: body === undefined ? undefined : JSON.stringify(body), headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+});
+let people = 0;
+/** A signed-up person, and an assistant connected with its own token. */
+async function connected(profile: object = {}) {
+  const web = (await (await post('/api/signup', { email: `person${++people}@example.com`, password: 'long enough', diet: 'nonveg', allergens: [], city: 'Bengaluru', ...profile })).json() as any).token as string;
+  const token = (await (await send('POST', '/api/assistants', web, { name: 'Laptop <b>AI</b>' })).json() as any).token as string;
+  const call = async (name: string, args: object = {}) => {
+    const { result } = await (await post('/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }, token)).json() as any;
+    return { failed: !!result.isError, ...JSON.parse(result.content[0].text) };
+  };
+  /** Adds dosas, previews them and asks to order. */
+  const ask = async (quantity = 1) => {
+    await call('add_to_cart', { dish_id: 'D0001', quantity, mode: 'set' });
+    const { confirmation_id: id } = await call('preview_order');
+    return { id, first: await call('place_order', { confirmation_id: id }) };
+  };
+  const approve = async (id: string, step = 1, as = web) => {
+    const res = await send('POST', `/api/approvals/${id}/approve`, as, { step });
+    return { status: res.status, ...await res.json() as any };
+  };
+  const decline = async (id: string, as = web) => (await send('POST', `/api/approvals/${id}/decline`, as)).status;
+  const orders = async () => (await (await send('GET', '/api/orders', web)).json() as any).orders as any[];
+  /** The first event of the stream: what the page would show. */
+  const waiting = async () => {
+    const stop = new AbortController();
+    const res = await fetch(`${base}/api/approvals/events`, { headers: { authorization: `Bearer ${web}` }, signal: stop.signal });
+    const { value } = await res.body!.pipeThrough(new TextDecoderStream()).getReader().read();
+    stop.abort();
+    return JSON.parse(value!.slice(6)).waiting;
+  };
+  return { web, token, call, ask, approve, decline, orders, waiting };
+}
+
+test('an assistant\'s order waits until the user approves it', async () => {
+  const p = await connected();
+  assert.equal(await p.waiting(), null);
+  const { id, first } = await p.ask(2);
+  assert.deepEqual([first.status, first.failed, first.confirmation_id, first.approve_at], ['NEEDS_APPROVAL', false, id, `${base}/`]);
+  assert.match(first.message, /Nothing is ordered yet/);
+  assert.deepEqual(await p.call('place_order', { confirmation_id: id }), first, 'asking again changes nothing');
+  assert.deepEqual(await p.call('track_order'), first);
+  assert.deepEqual(await p.orders(), []);
+
+  const shown = await p.waiting();
+  assert.deepEqual([shown.id, shown.assistant, shown.items[0].quantity, shown.total, shown.address], [id, 'Laptop <b>AI</b>', 2, first.total, 'City centre, Bengaluru']);
+  assert.ok(Array.isArray(shown.allergens) && shown.seconds_left > 590 && shown.seconds_left <= 600, 'the original 10 minutes');
+
+  const tries = await Promise.all([p.approve(id), p.approve(id), p.approve(id)]);
+  assert.equal(new Set(tries.map((t) => t.order.order_id)).size, 1);
+  assert.equal((await p.orders()).length, 1, 'taps at the same time place one order');
+  for (const result of [await p.call('place_order', { confirmation_id: id }), await p.call('track_order', { order_id: id }), await p.call('track_order')])
+    assert.deepEqual([result.status, result.order_id], ['PLACED', tries[0].order.order_id]);
+  assert.equal((await p.orders()).length, 1, 'an approved id never orders again');
+  assert.equal(await p.waiting(), null);
+});
+
+test('an assistant token cannot approve, change the setting or use the API', async () => {
+  const p = await connected();
+  const { id } = await p.ask();
+  for (const [method, path, body] of [
+    ['POST', `/api/approvals/${id}/approve`, { step: 1 }], ['POST', `/api/approvals/${id}/decline`], ['GET', '/api/approvals/events'],
+    ['PUT', '/api/assistants', { ask_first: false }], ['GET', '/api/assistants'], ['POST', '/api/assistants', { name: 'x' }], ['DELETE', '/api/assistants/x'],
+    ['POST', '/api/orders', { confirmation_id: id }], ['POST', '/api/orders/preview'], ['GET', '/api/orders'], ['GET', '/api/orders/x'], ['GET', '/api/orders/x/events'], ['POST', '/api/orders/x/cancel'],
+    ['GET', '/api/me'], ['PUT', '/api/me', {}], ['GET', '/api/cart'], ['POST', '/api/cart/items', {}], ['GET', '/api/restaurants'], ['GET', '/api/restaurants/R001/menu'],
+    ['POST', '/api/tables', {}], ['GET', '/api/tables/ABCDEFGH'], ['PUT', '/api/tables/ABCDEFGH/me', {}], ['POST', '/api/tables/ABCDEFGH/preview'], ['GET', '/api/chat'], ['POST', '/api/chat', { message: 'yes' }], ['DELETE', '/api/chat'], ['GET', '/API/me/'],
+  ] as const) {
+    const res = await send(method, path, p.token, body);
+    assert.equal(res.status, 403, `${method} ${path}`);
+    assert.match(res.headers.get('www-authenticate')!, /insufficient_scope/);
+  }
+  assert.deepEqual(await p.orders(), []);
+  assert.equal((await (await send('GET', '/api/assistants', p.web)).json() as any).ask_first, true);
+});
+
+test('a declined, expired or replaced request can never be ordered', async () => {
+  const p = await connected();
+  const refused = async (id: string, code: string) => {
+    assert.equal((await p.call('place_order', { confirmation_id: id })).error, code);
+    assert.equal((await p.call('track_order', { order_id: id })).error, code);
+    assert.equal((await p.approve(id)).status, 409);
+    assert.equal((await send('POST', '/api/orders', p.web, { confirmation_id: id })).status, 409);
+  };
+  const declined = await p.ask();
+  assert.equal(await p.decline(declined.id), 204);
+  await refused(declined.id, 'declined');
+  assert.equal((await p.call('track_order')).error, 'declined');
+
+  const expired = await p.ask();
+  await db.query(`UPDATE confirmations SET expires_at = now() - interval '1 second' WHERE id=$1`, [expired.id]);
+  assert.equal(await p.waiting(), null);
+  await refused(expired.id, 'approval_expired');
+
+  const older = await p.ask(), newer = await p.ask();
+  await refused(older.id, 'approval_failed');
+  // Turning the setting off later does not free an old request, and lets a new one through.
+  await send('PUT', '/api/assistants', p.web, { ask_first: false });
+  await refused(declined.id, 'declined');
+  assert.equal((await p.call('place_order', { confirmation_id: newer.id })).status, 'NEEDS_APPROVAL');
+  assert.deepEqual(await p.orders(), []);
+  assert.equal((await p.ask()).first.status, 'PLACED');
+  assert.equal((await p.approve(newer.id)).status, 409, 'its cart was ordered another way');
+});
+
+test('approval checks the cart and the allergies again', async () => {
+  const p = await connected();
+  const changed = await p.ask();
+  await p.call('add_to_cart', { dish_id: 'D0001' });
+  const res = await p.approve(changed.id);
+  assert.deepEqual([res.status, res.error], [409, 'cart_changed']);
+  assert.doesNotMatch(res.message, /preview_order/, 'the person is not told about tools');
+  const told = await p.call('place_order', { confirmation_id: changed.id });
+  assert.equal(told.error, 'approval_failed');
+  assert.match(told.message, /cart.*changed/);
+
+  const rice = pick((d) => d.name.startsWith('Lemon Rice'));
+  await p.call('add_to_cart', { dish_id: rice.id, replace_cart: true });
+  const { confirmation_id: id } = await p.call('preview_order');
+  assert.equal((await p.call('place_order', { confirmation_id: id })).status, 'NEEDS_APPROVAL');
+  await send('PUT', '/api/me', p.web, { diet: 'nonveg', allergens: ['peanut'], city: 'Bengaluru' });
+  assert.equal((await p.approve(id)).error, 'blocked_by_profile');
+  assert.deepEqual(await p.orders(), []);
+});
+
+test('above ₹2,000 the person taps twice, and a double tap counts once', async () => {
+  const p = await connected();
+  const { id } = await p.ask(10);
+  const taps = await Promise.all([p.approve(id, 1), p.approve(id, 1)]);
+  assert.ok(taps.every((t) => t.status === 200 && t.order === null && t.waiting.step === 2));
+  assert.match((await p.waiting()).will_ask_twice_because[0], /above ₹2000/);
+  assert.equal((await p.call('place_order', { confirmation_id: id })).status, 'NEEDS_APPROVAL');
+  assert.deepEqual(await p.orders(), []);
+  assert.equal((await p.approve(id, 2)).order.status, 'PLACED');
+  assert.equal((await p.orders()).length, 1);
+
+  // A second-step id the assistant got while the setting was off still needs both taps.
+  await send('PUT', '/api/assistants', p.web, { ask_first: false });
+  const { first } = await p.ask(10);
+  assert.equal(first.status, 'NEEDS_SECOND_CONFIRMATION');
+  await send('PUT', '/api/assistants', p.web, { ask_first: true });
+  assert.equal((await p.call('place_order', { confirmation_id: first.confirmation_id })).status, 'NEEDS_APPROVAL');
+  assert.equal((await p.approve(first.confirmation_id, 1)).order, null);
+  assert.equal((await p.orders()).length, 1);
+});
+
+test('approvals belong to one person, and end when the assistant is disconnected', async () => {
+  const p = await connected(), stranger = await connected();
+  const { id } = await p.ask();
+  assert.equal((await p.approve(id, 1, stranger.web)).status, 404);
+  assert.equal(await p.decline(id, stranger.web), 404);
+  assert.equal((await stranger.call('place_order', { confirmation_id: id })).error, 'invalid_confirmation');
+  assert.equal((await stranger.call('track_order', { order_id: id })).error, 'not_found');
+  const { assistants: [mine] } = await (await send('GET', '/api/assistants', p.web)).json() as any;
+  assert.deepEqual(Object.keys(mine).sort(), ['created_at', 'id', 'name'], 'the token is shown only once');
+  assert.equal((await send('DELETE', `/api/assistants/${mine.id}`, stranger.web)).status, 404);
+  assert.equal((await p.waiting()).id, id);
+
+  assert.equal((await send('DELETE', `/api/assistants/${mine.id}`, p.web)).status, 204);
+  assert.equal((await post('/mcp', {}, p.token)).status, 401);
+  assert.equal(await p.waiting(), null);
+  assert.equal((await p.approve(id)).status, 404);
+  assert.deepEqual(await p.orders(), []);
+});
+
+test('an assistant cannot flood the user with requests', async () => {
+  const p = await connected();
+  for (let i = 0; i < 10; i++) assert.equal((await p.ask()).first.status, 'NEEDS_APPROVAL');
+  assert.equal((await p.ask()).first.error, 'slow_down');
+});
+
+test('contest and page tokens are never held, and contest tokens cannot manage assistants', async () => {
+  const { call, token } = await mcp({});
+  await call('add_to_cart', { dish_id: 'D0001' });
+  assert.equal((await call('place_order', { confirmation_id: (await call('preview_order')).confirmation_id })).status, 'PLACED');
+  const tools = async (t: string) => JSON.stringify((await (await post('/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/list' }, t)).json() as any).result);
+  assert.doesNotMatch(await tools(token), /APPROVAL/);
+  const p = await connected();
+  assert.match(await tools(p.token), /NEEDS_APPROVAL/);
+  assert.equal(await tools(p.web), await tools(token));
+  assert.equal((await send('POST', '/api/assistants', token, { name: 'x' })).status, 403);
+  assert.equal((await send('GET', '/api/approvals/events', token)).status, 403);
+  const me = await (await send('GET', '/api/me', token)).json() as any;
+  assert.deepEqual(Object.keys(me).sort(), ['address', 'allergens', 'budget', 'city', 'diet', 'email', 'id', 'lat', 'lng'], 'unchanged');
+});

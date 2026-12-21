@@ -18,6 +18,7 @@ How it works, the data model and the trade-offs: [docs/ARCHITECTURE.md](docs/ARC
 | G2 Memory of past orders | Built, not yet tested with a real model |
 | Bonus: Hinglish | Allergies, diets, budgets, yes and cancel are understood in Hindi words, in Latin or Devanagari letters |
 | Bonus: group orders | Done. Tested with four browsers at one table |
+| Approve orders from other assistants on the page | Done. Tested with our own MCP calls, not yet with a third-party assistant |
 | Bonus: voice | Built with the browser's own speech support. Tested with simulated speech, not yet with a real microphone |
 | Deployment | Set up for Vercel with Postgres, not live yet |
 
@@ -55,7 +56,11 @@ Use the token as `Authorization: Bearer <token>` on `/mcp` (Streamable HTTP). To
 - `is_open: false` restaurants cannot take orders. `open_hours` is shown but not enforced.
 - ETA is prep time plus travel: straight-line distance x 1.3, at 25 km/h. Addresses without coordinates use the city centre.
 
-The server cannot see whether a third-party assistant really asked its user before calling `place_order`. It can only make sure a preview of that exact cart came first.
+## Connect your own assistant
+
+Sign up on the page, open **Assistants** and create a token. That token works only on `/mcp`. When the assistant calls `place_order`, nothing is ordered:
+it gets `NEEDS_APPROVAL`, and you approve or decline on the page. "Ask me before an assistant orders" is on until you turn it off there.
+Test tokens from `/api/eval/token` are never held for approval.
 
 ## How Genie decides
 
@@ -86,3 +91,4 @@ The browser turns speech into text and may use its own online service for it. Ou
 | 21 Dec 2026 | Claude Code | Wrote the Genie agent and web page, and tested them in a browser and with real models |
 | 21 Dec 2026 | Claude Code | Wrote the evals, trap tasks, Hinglish and voice. A separate Claude agent attacked the finished app; its findings, such as an allergy lost beside an unknown word, were fixed |
 | 22 Dec 2026 | Claude Code | Wrote the group table: solver, page and tests |
+| 22 Dec 2026 | Claude Code | A Claude agent wrote approval for outside assistants, with scoped tokens and tests; Claude Code reviewed and merged it |

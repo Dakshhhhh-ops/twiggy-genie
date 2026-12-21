@@ -13,6 +13,9 @@
   <script type="module" src="app.js"></script>
 </head>
 <body>
+  <p id="approval-news" class="sr-only" role="alert"></p>
+  <section id="approval" aria-label="Order waiting for your approval"></section>
+
   <main id="welcome" hidden>
     <h1>Say what you feel like eating.</h1>
     <p class="lead">Genie finds it, checks it against your diet and allergies, and orders only when you say yes.</p>
@@ -67,6 +70,7 @@
       <strong>Twiggy Genie</strong>
       <button id="who" title="Edit your food profile"></button>
       <button id="friends">Order with friends</button>
+      <button id="open-assistants">Assistants</button>
       <button id="new-chat">New chat</button>
       <button id="logout">Log out</button>
     </header>
@@ -91,5 +95,27 @@
       <section id="tracker" aria-label="Your order" aria-live="polite"></section>
     </aside>
   </div>
+
+  <dialog id="assistants" aria-labelledby="assistants-title">
+    <h2 id="assistants-title">Connect an assistant</h2>
+    <p id="assistants-guest">Sign up or log in to let another AI assistant order for you. Guests have no account to connect it to.</p>
+    <div id="assistants-body">
+      <p>Give another AI assistant its own token. It can search and fill your cart, but it cannot open this page or approve its own orders.</p>
+      <label class="check"><input type="checkbox" id="ask-first"> Ask me before an assistant orders</label>
+      <form id="connect">
+        <label for="assistant-name">Name</label>
+        <div class="row"><input id="assistant-name" required maxlength="40" autocomplete="off" placeholder="My laptop assistant"><button class="primary">Create token</button></div>
+      </form>
+      <div id="new-token" hidden>
+        <p role="status"><strong>Copy this token now.</strong> It is not shown again.</p>
+        <label>Server address <input id="mcp-address" readonly></label>
+        <label>Token <input id="new-token-value" readonly autocomplete="off"></label>
+        <button type="button" id="copy-token">Copy token</button>
+      </div>
+      <ul id="assistant-list"></ul>
+      <p id="assistants-error" class="bad" role="alert"></p>
+    </div>
+    <button type="button" id="close-assistants">Close</button>
+  </dialog>
 </body>
 </html>

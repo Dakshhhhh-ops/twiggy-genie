@@ -56,11 +56,12 @@ The model usually searches first; that step is left out here. The second yes is 
 
 | Table | Purpose |
 |---|---|
-| `users` | Login, address, diet, allergens, budget |
-| `tokens` | SHA-256 hash of each bearer token, its user and 60-day expiry |
+| `users` | Login, address, diet, allergens, budget, "ask me before an assistant orders" |
+| `tokens` | SHA-256 hash of each bearer token, its user, 60-day expiry, scope (web, assistant or eval) and the assistant's name |
 | `restaurants`, `dishes` | Seed catalogue |
 | `cart_items` | One cart per user |
 | `confirmations` | Snapshot, step (1 or 2), expiry, used or not |
+| `approvals` | An assistant's order that waits for the user: what they are shown, and how it ended |
 | `orders` | Copy of the items, prices and address, plus placed and cancelled times |
 | `chats` | Messages, the waiting confirmation id, limits stated in chat |
 | `tables`, `diners` | A group order: host, limit for the bill, version, and each person's diet, allergens, budget and wish |
@@ -86,7 +87,20 @@ An id works once, for one user, for 10 minutes. A lock on the user's row makes s
 
 **Why the model never gets `place_order`.** A model can be wrong or be tricked, so it cannot place an order. Genie's code keeps the confirmation id and removes it from what the model sees. Code spends it when the very next message is a short yes.
 
-External assistants do get `place_order`, because the contest contract needs it and they do not run Genie's code. The server guarantees that this exact cart was previewed. It cannot see whether the assistant asked its user.
+External assistants do get `place_order`, because the contest contract needs it and they do not run Genie's code. The server guarantees that this exact cart was previewed. Whether a person agreed depends on the token:
+
+| Scope | Issued by | `/mcp` | `/api` | `place_order` |
+|---|---|---|---|---|
+| `web` | Signup and login | Yes | Yes | Orders. The page never shows this token |
+| `assistant` | "Assistants" on the page | Yes | 403 | Waits for approval, unless the user turned that off |
+| `eval` | `/api/eval/token` | Yes | Yes, except approvals and assistants | Orders, as the contest contract says |
+
+**Approval.** `approvals.ts` keeps the order waiting and answers `NEEDS_APPROVAL`. The page shows it, and Approve runs the same `placeIn` as every order, so allergens, closed restaurants, a changed cart and the second yes above ₹2,000 are all checked again. The assistant calls `place_order` with the same id to learn the result: the order, still waiting, or an error.
+
+- Waiting does not extend the 10 minutes, or an assistant could stretch an old preview. After the first tap above ₹2,000 a person is present, so the second question gets its own 10 minutes, as in chat.
+- Each tap says which of the two questions it answers, so a double tap cannot answer both.
+- There is one open request per user, because there is one cart. At most 10 can be made in 10 minutes, so an assistant cannot wear the user down.
+- Disconnecting an assistant deletes its token and, with it, its requests.
 
 ## Ask or act
 
@@ -151,7 +165,7 @@ The current revision is [2026-07-28](https://modelcontextprotocol.io/specificati
 | Specification | This server |
 |---|---|
 | [Versions](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning): no handshake, `server/discover` required | Older handshake style. A request in the new revision gets a 400 |
-| [Authorization](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization) is optional; over HTTP it should be OAuth 2.1 with resource metadata | Fixed bearer tokens for 60 days. No OAuth, scopes or metadata. The contest needs a token endpoint |
+| [Authorization](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization) is optional; over HTTP it should be OAuth 2.1 with resource metadata | Fixed bearer tokens for 60 days. Three scopes, and 403 `insufficient_scope` as in [RFC 6750](https://www.rfc-editor.org/rfc/rfc6750#section-3.1), but no OAuth or metadata. The contest needs a token endpoint |
 | [Transport](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http): POST, JSON or a stream, must check `Origin` | POST with JSON replies only. **`Origin` is not checked** |
 | [Tools](https://modelcontextprotocol.io/specification/2026-07-28/server/tools): validate input, match output schemas, limit call rate | Typed input and output schemas on all 8 tools. 300 requests a minute for each user |
 
@@ -159,7 +173,10 @@ The current revision is [2026-07-28](https://modelcontextprotocol.io/specificati
 
 | Choice | Why | Cost | Change it when |
 |---|---|---|---|
-| Trust external clients to ask the user | The server gets no proof of a human yes | A bad client can preview and confirm twice alone | Real money: approve on our own page |
+| Approval proves a signed-in page, not a person | No extra device or login step | An assistant that controls the user's browser, or has their password, can approve | Real money: a passkey for each approval |
+| Contest tokens skip approval | Hidden tests must not get stuck | A client with an eval token can preview and confirm alone | After judging: remove them |
+| An assistant can change the cart and cancel an order without approval | Neither spends money, and the approval always shows the final cart | A bad assistant can be a nuisance until it is disconnected | Real orders, where cancelling can cost money |
+| The approval stream asks Postgres every 2 seconds | Works with any number of instances | One small query per open page, only for users with an assistant | Many users: `LISTEN/NOTIFY` |
 | Regular expressions for stated limits | Fast, testable, not up to the model | Unusual wording can still be missed, so every preview also lists the allergens in the order. Profile allergens always hold | Before real users: structured extraction, confirmed by the user |
 | A yes must be the whole message | The model cannot decide it, and "ok show me the menu" must not order | An unusual yes goes to the model, which can only ask again | Users complain about repeating themselves |
 | `cancel_order` is offered only when the message contains "cancel" | Cancelling in chat is easy, and the model cannot do it unprompted | "Don't cancel" is recognised, but the word is a clue and not proof | Real money: confirm it like an order |
