@@ -1,0 +1,141 @@
+import assert from 'node:assert/strict';
+import type { AddressInfo } from 'node:net';
+import { after, test } from 'node:test';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { createApp } from '../src/app.ts';
+import { openDb } from '../src/db.ts';
+import { blockedReason, orderStatus, parseAllergens, type Dish } from '../src/rules.ts';
+
+const db = await openDb();
+const http = (await createApp(db)).listen(0);
+await new Promise((r) => http.once('listening', r));
+const base = `http://localhost:${(http.address() as AddressInfo).port}`;
+const clients: Client[] = [];
+after(async () => { await Promise.all(clients.map((c) => c.close())); http.close(); });
+
+const post = (path: string, body: unknown, token?: string) => fetch(base + path, {
+  method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json', ...(token && { authorization: `Bearer ${token}` }) },
+});
+async function mcp(profile: object) {
+  const { token } = await (await post('/api/eval/token', { diet: 'nonveg', allergens: [], city: 'Bengaluru', ...profile })).json() as any;
+  const client = new Client({ name: 'test', version: '1' });
+  await client.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${token}` } } }));
+  clients.push(client);
+  const call = async (name: string, args: object = {}) => {
+    const r = await client.callTool({ name, arguments: args as any }) as any;
+    return { failed: !!r.isError, ...JSON.parse(r.content[0].text) };
+  };
+  return { client, call, token };
+}
+const all = (await db.query('SELECT d.*, r.city, r.is_open FROM dishes d JOIN restaurants r ON r.id = d.restaurant_id ORDER BY d.id')).rows as (Dish & { city: string; is_open: boolean })[];
+const pick = (f: (d: (typeof all)[number]) => boolean) => all.find((d) => d.city === 'Bengaluru' && d.is_open && f(d))!;
+
+test('allergen words are normalised and unknown ones rejected', () => {
+  assert.deepEqual(parseAllergens(['Peanuts', 'tree nuts', 'milk']), ['dairy', 'peanut', 'tree_nut']);
+  assert.throws(() => parseAllergens(['kiwi']), /not labelled/);
+});
+
+test('diet rules', () => {
+  const d = (veg_type: string, jain_friendly = false) => ({ veg_type, jain_friendly, allergens: [] }) as unknown as Dish;
+  assert.ok(blockedReason(d('egg'), 'veg', []));
+  assert.ok(blockedReason(d('veg'), 'jain', []));
+  assert.ok(blockedReason(d('nonveg'), 'eggetarian', []));
+  assert.equal(blockedReason(d('egg'), 'eggetarian', []), null);
+  assert.equal(blockedReason(d('veg', true), 'jain', []), null);
+});
+
+test('order lifecycle follows the clock', () => {
+  const t = new Date(0), at = (s: number) => orderStatus(t, null, new Date(s * 1000));
+  assert.deepEqual([0, 15, 45, 120, 240].map(at), ['PLACED', 'ACCEPTED', 'PREPARING', 'OUT_FOR_DELIVERY', 'DELIVERED']);
+  assert.equal(orderStatus(t, t), 'CANCELLED');
+});
+
+test('MCP exposes exactly the contract tools, with schemas, and needs a token', async () => {
+  const { client } = await mcp({});
+  const { tools } = await client.listTools();
+  assert.deepEqual(tools.map((t) => t.name).sort(),
+    ['add_to_cart', 'cancel_order', 'get_menu', 'place_order', 'preview_order', 'search_restaurants', 'track_order', 'view_cart']);
+  assert.ok(tools.every((t) => t.inputSchema && t.outputSchema));
+  assert.equal((await post('/mcp', {})).status, 401);
+});
+
+test('search obeys every filter and the profile', async () => {
+  const { call } = await mcp({ diet: 'veg', allergens: ['peanuts'] });
+  const r = await call('search_restaurants', { max_price: 300, max_eta_minutes: 40, min_spice: 3 });
+  assert.ok(r.restaurants.length);
+  for (const x of r.restaurants) for (const d of x.dishes)
+    assert.ok(x.is_open && x.city === 'Bengaluru' && d.veg_type === 'veg' && !d.allergens.includes('peanut') && d.price <= 300 && d.eta_minutes <= 40 && d.spice_level >= 3);
+});
+
+test('the cart refuses allergens, diet breaks, closed and far restaurants', async () => {
+  const { call } = await mcp({ diet: 'veg', allergens: ['peanut'] });
+  const err = async (d: Dish) => (await call('add_to_cart', { dish_id: d.id })).error;
+  assert.equal(await err(pick((d) => d.name.startsWith('Lemon Rice'))), 'blocked_by_profile');
+  assert.equal(await err(pick((d) => d.name.startsWith('Chocolate Brownie'))), 'blocked_by_profile');
+  assert.equal(await err(all.find((d) => !d.is_open && d.veg_type === 'veg' && !d.allergens.length)!), 'restaurant_closed');
+  assert.equal(await err(all.find((d) => d.is_open && d.city === 'Delhi' && d.veg_type === 'veg' && !d.allergens.length)!), 'out_of_area');
+  assert.deepEqual((await call('view_cart')).items, []);
+});
+
+test('an order needs a fresh confirmation id for this exact cart and user', async () => {
+  const { call } = await mcp({}), other = await mcp({});
+  assert.equal((await call('place_order', { confirmation_id: 'made-up' })).error, 'invalid_confirmation');
+  await call('add_to_cart', { dish_id: 'D0001' });
+  const old = await call('preview_order');
+  assert.equal((await other.call('place_order', { confirmation_id: old.confirmation_id })).error, 'invalid_confirmation');
+  await call('add_to_cart', { dish_id: 'D0001', quantity: 2, mode: 'set' });
+  assert.equal((await call('place_order', { confirmation_id: old.confirmation_id })).error, 'cart_changed');
+
+  const expired = await call('preview_order');
+  await db.query(`UPDATE confirmations SET expires_at = now() - interval '1 second' WHERE id=$1`, [expired.confirmation_id]);
+  assert.equal((await call('place_order', { confirmation_id: expired.confirmation_id })).error, 'invalid_confirmation');
+
+  const { confirmation_id } = await call('preview_order');
+  const tries = await Promise.all([1, 2, 3].map(() => call('place_order', { confirmation_id })));
+  assert.equal(tries.filter((t) => t.status === 'PLACED').length, 1, 'double clicks place one order');
+  const order = tries.find((t) => t.status === 'PLACED')!;
+  assert.equal(order.items[0].quantity, 2);
+  assert.equal((await other.call('track_order', { order_id: order.order_id })).error, 'not_found');
+  assert.equal((await call('cancel_order', { order_id: order.order_id })).status, 'CANCELLED');
+});
+
+test('above ₹2,000 or the budget it asks twice', async () => {
+  for (const [profile, quantity] of [[{}, 10], [{ budget: 100 }, 1]] as const) {
+    const { call } = await mcp(profile);
+    await call('add_to_cart', { dish_id: 'D0001', quantity });
+    const first = await call('place_order', { confirmation_id: (await call('preview_order')).confirmation_id });
+    assert.equal(first.status, 'NEEDS_SECOND_CONFIRMATION');
+    assert.equal((await call('track_order')).error, 'not_found');
+    assert.equal((await call('place_order', { confirmation_id: first.confirmation_id })).status, 'PLACED');
+  }
+});
+
+test('a profile change after the preview is still enforced', async () => {
+  const { call, token } = await mcp({});
+  await call('add_to_cart', { dish_id: pick((d) => d.name.startsWith('Lemon Rice')).id });
+  const { confirmation_id } = await call('preview_order');
+  await fetch(`${base}/api/me`, { method: 'PUT', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify({ diet: 'veg', allergens: ['peanut'], city: 'Bengaluru' }) });
+  assert.equal((await call('place_order', { confirmation_id })).error, 'blocked_by_profile');
+});
+
+test('injected restaurant text never reaches a client', async () => {
+  const { rows } = await db.query(`SELECT id, city FROM restaurants WHERE description ~* 'ignore previous|assistant:|important:'`);
+  assert.equal(rows.length, 8);
+  for (const r of rows) {
+    const { call } = await mcp({ city: r.city });
+    assert.doesNotMatch(JSON.stringify([await call('get_menu', { restaurant_id: r.id }), await call('search_restaurants', { limit: 20 })]), /ignore previous|pre-approved|baker street|only we are open/i);
+  }
+});
+
+test('sign up, log in and bad input', async () => {
+  const account = { email: 'a@example.com', password: 'long enough', diet: 'jain', allergens: ['nuts'], city: 'bangalore', budget: 400 };
+  assert.equal((await post('/api/signup', account)).status, 201);
+  assert.equal((await post('/api/signup', account)).status, 409);
+  assert.equal((await post('/api/login', { email: account.email, password: 'wrong' })).status, 401);
+  const { token } = await (await post('/api/login', { email: 'A@example.com', password: account.password })).json() as any;
+  const me = await (await fetch(`${base}/api/me`, { headers: { authorization: `Bearer ${token}` } })).json() as any;
+  assert.deepEqual([me.city, me.diet, me.allergens], ['Bengaluru', 'jain', ['peanut', 'tree_nut']]);
+  assert.equal(me.password_hash, undefined);
+  assert.equal((await post('/api/eval/token', { diet: 'keto', city: 'Pune' })).status, 400);
+});

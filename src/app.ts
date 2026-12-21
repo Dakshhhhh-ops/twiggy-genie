@@ -1,0 +1,85 @@
+import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import express, { type NextFunction, type Request, type Response } from 'express';
+import { z } from 'zod';
+import { createUser, login, LoginInput, ProfileInput, SignupInput, updateProfile, userFromHeader } from './auth.ts';
+import { createCommerce } from './commerce.ts';
+import type { Db } from './db.ts';
+import { buildMcpServer } from './mcp.ts';
+import { AppError, DIETS, parseAllergens } from './rules.ts';
+
+const num = z.coerce.number().optional();
+const SearchQuery = z.object({
+  query: z.string().optional(), cuisine: z.string().optional(), diet: z.enum(DIETS).optional(),
+  exclude_allergens: z.string().optional().transform((s) => parseAllergens(s ? s.split(',') : [])),
+  max_price: num, min_rating: num, max_eta_minutes: num, min_spice: num, max_spice: num, limit: z.coerce.number().int().min(1).max(20).optional(),
+});
+const CartInput = z.object({
+  dish_id: z.string(), quantity: z.number().int().min(0).max(50).default(1), mode: z.enum(['add', 'set']).default('add'), replace_cart: z.boolean().default(false),
+});
+
+export async function createApp(db: Db) {
+  const shop = await createCommerce(db);
+  const app = express();
+  app.disable('x-powered-by');
+  app.use(express.json({ limit: '100kb' }));
+  const me = (req: Request) => userFromHeader(db, req.headers.authorization);
+
+  app.get('/api/health', (_req, res) => { res.json({ ok: true }); });
+
+  // Contest contract: a fresh user with this profile, and a token for /mcp.
+  app.post('/api/eval/token', async (req, res) => { res.json({ token: await createUser(db, ProfileInput.parse(req.body)) }); });
+
+  app.post('/api/signup', async (req, res) => {
+    const { email, password, ...profile } = SignupInput.parse(req.body);
+    res.status(201).json({ token: await createUser(db, profile, { email, password }) });
+  });
+  app.post('/api/login', async (req, res) => {
+    const { email, password } = LoginInput.parse(req.body);
+    res.json({ token: await login(db, email, password) });
+  });
+  app.get('/api/me', async (req, res) => { res.json(await me(req)); });
+  app.put('/api/me', async (req, res) => {
+    await updateProfile(db, (await me(req)).id, ProfileInput.parse(req.body));
+    res.json(await me(req));
+  });
+
+  app.get('/api/restaurants', async (req, res) => { res.json(shop.search(await me(req), SearchQuery.parse(req.query))); });
+  app.get('/api/restaurants/:id/menu', async (req, res) => { res.json(shop.menu(await me(req), req.params.id)); });
+  app.get('/api/cart', async (req, res) => { res.json(await shop.cart(await me(req))); });
+  app.post('/api/cart/items', async (req, res) => {
+    const user = await me(req);
+    const b = CartInput.parse(req.body);
+    res.json(await shop.addToCart(user, b.dish_id, b.quantity, b.mode, b.replace_cart));
+  });
+  app.post('/api/orders/preview', async (req, res) => { res.json(await shop.preview(await me(req))); });
+  app.post('/api/orders', async (req, res) => {
+    const user = await me(req);
+    res.json(await shop.place(user, z.object({ confirmation_id: z.string() }).parse(req.body).confirmation_id));
+  });
+  app.get('/api/orders', async (req, res) => { res.json({ orders: await shop.orders(await me(req)) }); });
+  app.get('/api/orders/:id', async (req, res) => { res.json(await shop.track(await me(req), req.params.id)); });
+  app.post('/api/orders/:id/cancel', async (req, res) => { res.json(await shop.cancel(await me(req), req.params.id)); });
+
+  // Stateless: every request carries its token, so any instance can serve it.
+  app.post('/mcp', async (req, res) => {
+    const server = buildMcpServer(shop, await me(req));
+    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
+    res.on('close', () => { void server.close(); });
+    await server.connect(transport);
+    await transport.handleRequest(req, res, req.body);
+  });
+  app.all('/mcp', (_req, res) => { res.status(405).set('Allow', 'POST').json({ error: 'method_not_allowed', message: 'Use POST.' }); });
+
+  app.use((err: any, _req: Request, res: Response, next: NextFunction) => {
+    if (res.headersSent) return next(err);
+    if (err instanceof AppError) {
+      if (err.status === 401) res.set('WWW-Authenticate', 'Bearer');
+      return void res.status(err.status).json({ error: err.code, message: err.message });
+    }
+    if (err instanceof z.ZodError) return void res.status(400).json({ error: 'bad_request', message: z.prettifyError(err) });
+    if (err?.status >= 400 && err.status < 500) return void res.status(err.status).json({ error: 'bad_request', message: 'The request body could not be read.' });
+    console.error(err);
+    res.status(500).json({ error: 'internal', message: 'Something went wrong.' });
+  });
+  return app;
+}

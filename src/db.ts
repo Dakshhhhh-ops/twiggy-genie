@@ -1,0 +1,74 @@
+import { readFileSync } from 'node:fs';
+import pg from 'pg';
+
+export interface Queryable { query(text: string, params?: unknown[]): Promise<{ rows: any[] }> }
+export interface Db extends Queryable { tx<T>(fn: (q: Queryable) => Promise<T>): Promise<T> }
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS users (
+  id uuid PRIMARY KEY, email text UNIQUE, password_hash text,
+  address text NOT NULL, city text NOT NULL, lat float8 NOT NULL, lng float8 NOT NULL,
+  diet text NOT NULL, allergens jsonb NOT NULL, budget int,
+  created_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS tokens (
+  hash text PRIMARY KEY, user_id uuid NOT NULL REFERENCES users ON DELETE CASCADE, expires_at timestamptz NOT NULL);
+CREATE TABLE IF NOT EXISTS restaurants (
+  id text PRIMARY KEY, name text NOT NULL, city text NOT NULL, cuisine text NOT NULL, description text NOT NULL,
+  lat float8 NOT NULL, lng float8 NOT NULL, rating float8 NOT NULL, open_hours text NOT NULL,
+  is_open boolean NOT NULL, price_band int NOT NULL);
+CREATE TABLE IF NOT EXISTS dishes (
+  id text PRIMARY KEY, restaurant_id text NOT NULL REFERENCES restaurants, name text NOT NULL, veg_type text NOT NULL,
+  jain_friendly boolean NOT NULL, spice_level int NOT NULL, allergens jsonb NOT NULL, price int NOT NULL,
+  prep_minutes int NOT NULL, rating float8 NOT NULL);
+CREATE TABLE IF NOT EXISTS cart_items (
+  user_id uuid NOT NULL REFERENCES users ON DELETE CASCADE, dish_id text NOT NULL REFERENCES dishes,
+  quantity int NOT NULL CHECK (quantity BETWEEN 1 AND 50), PRIMARY KEY (user_id, dish_id));
+CREATE TABLE IF NOT EXISTS confirmations (
+  id uuid PRIMARY KEY, user_id uuid NOT NULL REFERENCES users ON DELETE CASCADE, snapshot text NOT NULL,
+  step int NOT NULL, expires_at timestamptz NOT NULL, used boolean NOT NULL DEFAULT false);
+CREATE TABLE IF NOT EXISTS orders (
+  id uuid PRIMARY KEY, user_id uuid NOT NULL REFERENCES users ON DELETE CASCADE, restaurant_id text NOT NULL REFERENCES restaurants,
+  items jsonb NOT NULL, total int NOT NULL, address text NOT NULL, eta_minutes int NOT NULL,
+  placed_at timestamptz NOT NULL DEFAULT now(), cancelled_at timestamptz);
+CREATE INDEX IF NOT EXISTS orders_by_user ON orders (user_id, placed_at DESC);`;
+
+/** Postgres when a URL is given, otherwise an in-process Postgres (PGlite) for development and tests. */
+export async function openDb(url?: string): Promise<Db> {
+  let db: Db;
+  if (url) {
+    const pool = new pg.Pool({ connectionString: url, max: 5 });
+    db = {
+      query: (t, p) => pool.query(t, p),
+      async tx(fn) {
+        const c = await pool.connect();
+        try {
+          await c.query('BEGIN');
+          const out = await fn(c);
+          await c.query('COMMIT');
+          return out;
+        } catch (e) {
+          await c.query('ROLLBACK');
+          throw e;
+        } finally { c.release(); }
+      },
+    };
+    for (const stmt of SCHEMA.split(';')) if (stmt.trim()) await db.query(stmt);
+  } else {
+    const { PGlite } = await import('@electric-sql/pglite');
+    const lite = new PGlite();
+    await lite.exec(SCHEMA);
+    db = { query: (t, p) => lite.query(t, p), tx: (fn) => lite.transaction((t) => fn(t as Queryable)) as Promise<any> };
+  }
+  await seed(db);
+  return db;
+}
+
+async function seed(db: Db) {
+  const { rows } = await db.query('SELECT count(*)::int AS n FROM dishes');
+  if (rows[0].n > 0) return;
+  const read = (f: string) => readFileSync(new URL(`../data/${f}.json`, import.meta.url), 'utf8');
+  await db.tx(async (q) => {
+    for (const table of ['restaurants', 'dishes'])
+      await q.query(`INSERT INTO ${table} SELECT * FROM jsonb_populate_recordset(NULL::${table}, $1::text::jsonb) ON CONFLICT DO NOTHING`, [read(table)]);
+  });
+}

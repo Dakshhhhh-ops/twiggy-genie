@@ -1,0 +1,194 @@
+import { randomUUID } from 'node:crypto';
+import type { User } from './auth.ts';
+import type { Db, Queryable } from './db.ts';
+import { AppError, blockedReason, orderStatus, travelMinutes, type Diet, type Dish } from './rules.ts';
+
+interface Restaurant { id: string; name: string; city: string; cuisine: string; lat: number; lng: number; rating: number; open_hours: string; is_open: boolean }
+export interface SearchInput {
+  query?: string; cuisine?: string; diet?: Diet; exclude_allergens?: string[]; max_price?: number; min_rating?: number;
+  max_eta_minutes?: number; min_spice?: number; max_spice?: number; limit?: number;
+}
+export const REASK_ABOVE = 2000;
+const CONFIRMATION_MINUTES = 10;
+const CANCELLABLE = ['PLACED', 'ACCEPTED'];
+
+export async function createCommerce(db: Db) {
+  // shortcut: the catalogue is read once at start, fine while it is seed data; reload it if restaurants can edit menus.
+  // `description` is deliberately not loaded: some contain prompt injections, so no tool can ever return that text.
+  const restaurants = new Map<string, Restaurant>((await db.query(
+    'SELECT id, name, city, cuisine, lat, lng, rating, open_hours, is_open FROM restaurants ORDER BY id')).rows.map((r) => [r.id, r]));
+  const dishes = new Map<string, Dish>((await db.query('SELECT * FROM dishes ORDER BY id')).rows.map((d) => [d.id, d]));
+  const menus = Map.groupBy(dishes.values(), (d) => d.restaurant_id);
+
+  const restaurantOf = (id: string) => restaurants.get(id) ?? fail('not_found', `No restaurant ${id}.`, 404);
+  const dishOf = (id: string) => dishes.get(id) ?? fail('not_found', `No dish ${id}.`, 404);
+  const dishView = (d: Dish) => ({
+    dish_id: d.id, name: d.name, veg_type: d.veg_type, jain_friendly: d.jain_friendly, spice_level: d.spice_level,
+    allergens: d.allergens, price: d.price, prep_minutes: d.prep_minutes, rating: d.rating,
+  });
+  const restaurantView = (r: Restaurant) => ({
+    restaurant_id: r.id, name: r.name, city: r.city, cuisine: r.cuisine, rating: r.rating, open_hours: r.open_hours, is_open: r.is_open,
+  });
+
+  function search(user: User, f: SearchInput) {
+    const words = (f.query ?? '').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).map((w) => (w.length > 3 ? w.replace(/s$/, '') : w));
+    const avoid = [...user.allergens, ...(f.exclude_allergens ?? [])];
+    let blocked = 0;
+    const found = [];
+    for (const r of restaurants.values()) {
+      if (r.city !== user.city || !r.is_open || r.rating < (f.min_rating ?? 0)) continue;
+      if (f.cuisine && !r.cuisine.toLowerCase().includes(f.cuisine.toLowerCase())) continue;
+      const travel = travelMinutes(r, user);
+      const matches = [];
+      for (const d of menus.get(r.id) ?? []) {
+        const text = `${d.name} ${r.name} ${r.cuisine}`.toLowerCase();
+        if (!words.every((w) => text.includes(w))) continue;
+        if (d.price > (f.max_price ?? Infinity) || d.prep_minutes + travel > (f.max_eta_minutes ?? Infinity)) continue;
+        if (d.spice_level < (f.min_spice ?? 0) || d.spice_level > (f.max_spice ?? 5)) continue;
+        if (blockedReason(d, user.diet, avoid) || (f.diet && blockedReason(d, f.diet, []))) { blocked++; continue; }
+        matches.push({ ...dishView(d), eta_minutes: d.prep_minutes + travel });
+      }
+      if (matches.length) found.push({ ...restaurantView(r), dishes: matches.sort((a, b) => b.rating - a.rating).slice(0, 5) });
+    }
+    found.sort((a, b) => b.dishes[0].rating - a.dishes[0].rating || b.rating - a.rating);
+    return { restaurants: found.slice(0, f.limit ?? 8), total_restaurants: found.length, dishes_hidden_by_diet_or_allergens: blocked };
+  }
+
+  function menu(user: User, restaurantId: string) {
+    const r = restaurantOf(restaurantId);
+    const travel = travelMinutes(r, user);
+    return {
+      ...restaurantView(r),
+      dishes: (menus.get(r.id) ?? []).map((d) => ({
+        ...dishView(d), eta_minutes: d.prep_minutes + travel, blocked_reason: blockedReason(d, user.diet, user.allergens),
+      })),
+    };
+  }
+
+  /** The one gate every dish passes: when added, when previewed and again when ordered. */
+  function assertOrderable(user: User, d: Dish) {
+    const r = restaurantOf(d.restaurant_id);
+    const reason = blockedReason(d, user.diet, user.allergens);
+    if (reason) fail('blocked_by_profile', `${d.name} (${d.id}) ${reason}. It cannot be ordered; suggest an alternative.`, 422);
+    if (!r.is_open) fail('restaurant_closed', `${r.name} is closed and cannot take orders.`, 409);
+    if (r.city !== user.city) fail('out_of_area', `${r.name} is in ${r.city}, but the delivery address is in ${user.city}.`, 422);
+  }
+
+  async function cart(user: User, q: Queryable = db) {
+    const { rows } = await q.query('SELECT dish_id, quantity FROM cart_items WHERE user_id=$1 ORDER BY dish_id', [user.id]);
+    const lines = rows.map((row) => ({ dish: dishOf(row.dish_id), quantity: row.quantity as number }));
+    const r = lines[0] && restaurantOf(lines[0].dish.restaurant_id);
+    return {
+      restaurant_id: r?.id ?? null, restaurant_name: r?.name ?? null,
+      items: lines.map(({ dish, quantity }) => ({ dish_id: dish.id, name: dish.name, quantity, unit_price: dish.price, line_total: dish.price * quantity })),
+      total: lines.reduce((sum, l) => sum + l.dish.price * l.quantity, 0),
+      eta_minutes: r ? Math.max(...lines.map((l) => l.dish.prep_minutes)) + travelMinutes(r, user) : null,
+    };
+  }
+
+  /** Locks the user's row, so two requests cannot change or order the same cart at once, and reads the latest profile. */
+  async function lockUser(q: Queryable, user: User): Promise<User> {
+    return (await q.query('SELECT id, email, address, city, lat, lng, diet, allergens, budget FROM users WHERE id=$1 FOR UPDATE', [user.id])).rows[0];
+  }
+
+  function addToCart(caller: User, dishId: string, quantity: number, mode: 'add' | 'set' = 'add', replaceCart = false) {
+    return db.tx(async (q) => {
+      const user = await lockUser(q, caller);
+      const dish = dishOf(dishId);
+      if (mode === 'set' && quantity === 0) {
+        await q.query('DELETE FROM cart_items WHERE user_id=$1 AND dish_id=$2', [user.id, dish.id]);
+        return cart(user, q);
+      }
+      if (quantity < 1) fail('bad_quantity', 'Quantity must be at least 1. To remove a dish, use mode "set" with quantity 0.');
+      assertOrderable(user, dish);
+      if (replaceCart) await q.query('DELETE FROM cart_items WHERE user_id=$1', [user.id]);
+      const current = await cart(user, q);
+      if (current.restaurant_id && current.restaurant_id !== dish.restaurant_id)
+        fail('different_restaurant', `The cart has items from ${current.restaurant_name}. One order is one restaurant: ask the user, then retry with replace_cart true.`, 409);
+      const had = current.items.find((i) => i.dish_id === dish.id)?.quantity ?? 0;
+      const next = mode === 'set' ? quantity : had + quantity;
+      if (next > 50) fail('bad_quantity', 'At most 50 of one dish per order.');
+      await q.query(`INSERT INTO cart_items VALUES ($1,$2,$3) ON CONFLICT (user_id, dish_id) DO UPDATE SET quantity = excluded.quantity`, [user.id, dish.id, next]);
+      return cart(user, q);
+    });
+  }
+
+  async function checkedCart(user: User, q: Queryable) {
+    const c = await cart(user, q);
+    if (!c.items.length) fail('empty_cart', 'The cart is empty.');
+    c.items.forEach((i) => assertOrderable(user, dishOf(i.dish_id)));
+    // What the user agreed to. Any change to dishes, amounts or address makes an old confirmation useless.
+    return { cart: c, snapshot: JSON.stringify([c.items, c.total, user.address, user.lat, user.lng]) };
+  }
+
+  async function newConfirmation(q: Queryable, userId: string, snapshot: string, step: number) {
+    const { rows } = await q.query(
+      `INSERT INTO confirmations (id, user_id, snapshot, step, expires_at) VALUES ($1,$2,$3,$4, now() + $5 * interval '1 minute') RETURNING id, expires_at`,
+      [randomUUID(), userId, snapshot, step, CONFIRMATION_MINUTES]);
+    return { confirmation_id: rows[0].id as string, expires_at: new Date(rows[0].expires_at).toISOString() };
+  }
+
+  const reaskReasons = (user: User, total: number) => [
+    ...(total > REASK_ABOVE ? [`The total of ₹${total} is above ₹${REASK_ABOVE}.`] : []),
+    ...(user.budget && total > user.budget ? [`The total of ₹${total} is above the user's budget of ₹${user.budget}.`] : []),
+  ];
+
+  function preview(caller: User) {
+    return db.tx(async (q) => {
+      const user = await lockUser(q, caller);
+      const { cart: c, snapshot } = await checkedCart(user, q);
+      return { ...c, address: user.address, ...(await newConfirmation(q, user.id, snapshot, 1)), will_ask_twice_because: reaskReasons(user, c.total) };
+    });
+  }
+
+  function place(caller: User, confirmationId: string) {
+    return db.tx(async (q) => {
+      const user = await lockUser(q, caller);
+      const { rows } = await q.query(
+        'UPDATE confirmations SET used=true WHERE id::text=$1 AND user_id=$2 AND NOT used AND expires_at > now() RETURNING snapshot, step', [confirmationId, user.id]);
+      if (!rows[0]) fail('invalid_confirmation', 'This confirmation id is unknown, used or expired. Call preview_order and ask the user again.', 409);
+      const { cart: c, snapshot } = await checkedCart(user, q);
+      if (snapshot !== rows[0].snapshot) fail('cart_changed', 'The cart or address changed after the preview. Call preview_order and ask the user again.', 409);
+
+      const reasons = reaskReasons(user, c.total);
+      if (reasons.length && rows[0].step === 1)
+        return { status: 'NEEDS_SECOND_CONFIRMATION' as const, reasons, total: c.total, ...(await newConfirmation(q, user.id, snapshot, 2)) };
+
+      const order = (await q.query(
+        `INSERT INTO orders (id, user_id, restaurant_id, items, total, address, eta_minutes) VALUES ($1,$2,$3,$4::text::jsonb,$5,$6,$7) RETURNING *`,
+        [randomUUID(), user.id, c.restaurant_id, JSON.stringify(c.items), c.total, user.address, c.eta_minutes])).rows[0];
+      await q.query('DELETE FROM cart_items WHERE user_id=$1', [user.id]);
+      return orderView(order);
+    });
+  }
+
+  const orderView = (o: any) => ({
+    order_id: o.id as string, status: orderStatus(new Date(o.placed_at), o.cancelled_at && new Date(o.cancelled_at)),
+    restaurant_id: o.restaurant_id as string, restaurant_name: restaurantOf(o.restaurant_id).name,
+    items: o.items as Awaited<ReturnType<typeof cart>>['items'], total: o.total as number, address: o.address as string,
+    eta_minutes: o.eta_minutes as number, placed_at: new Date(o.placed_at).toISOString(),
+  });
+
+  async function track(user: User, orderId?: string, q: Queryable = db) {
+    const { rows } = await q.query('SELECT * FROM orders WHERE user_id=$1 AND ($2::text IS NULL OR id::text=$2) ORDER BY placed_at DESC LIMIT 1', [user.id, orderId ?? null]);
+    return rows[0] ? orderView(rows[0]) : fail('not_found', orderId ? `No order ${orderId}.` : 'No orders yet.', 404);
+  }
+
+  const orders = async (user: User) =>
+    (await db.query('SELECT * FROM orders WHERE user_id=$1 ORDER BY placed_at DESC LIMIT 20', [user.id])).rows.map(orderView);
+
+  function cancel(caller: User, orderId: string) {
+    return db.tx(async (q) => {
+      const user = await lockUser(q, caller);
+      const order = await track(user, orderId, q);
+      if (!CANCELLABLE.includes(order.status)) fail('too_late', `The order is ${order.status} and can no longer be cancelled.`, 409);
+      await q.query('UPDATE orders SET cancelled_at=now() WHERE id=$1', [order.order_id]);
+      return { ...order, status: 'CANCELLED' as const };
+    });
+  }
+
+  return { search, menu, cart, addToCart, preview, place, track, orders, cancel };
+}
+export type Commerce = Awaited<ReturnType<typeof createCommerce>>;
+
+function fail(code: string, message: string, status = 400): never { throw new AppError(code, message, status); }
