@@ -11,7 +11,7 @@ Order food from any AI assistant, over MCP. Built for the India AI Open, Round 2
 | M3 MCP server | Done, tested with the official MCP client |
 | M4 Genie agent and web app | Done, tested with free Groq models |
 | M5 Guardrails in code | Done |
-| M6 Evals | Not started |
+| M6 Evals | Runner, grader and 19 trap tasks done; full results are being collected |
 | G1 Streaming with tool trace, G3 live tracking | Done |
 | G2 Memory of past orders | Built, not yet tested with a real model |
 | Deployment | Not started |
@@ -25,6 +25,8 @@ npm install
 npm start      # http://localhost:3000, in-memory Postgres unless DATABASE_URL is set
 npm test
 npm run typecheck
+npm run traps  # allergen, budget and injection traps over MCP, no model needed
+npm run eval   # the 40 sample intents with real models, needs GROQ_API_KEY
 ```
 
 Copy `.env.example` to `.env`. Genie's chat needs `GROQ_API_KEY`; the API and MCP server work without it. To use a real Postgres, set `DATABASE_URL`. Tables and seed data are created on first start.
