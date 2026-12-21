@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import type { User } from './auth.ts';
 import type { Db, Queryable } from './db.ts';
+import { createTables } from './table.ts';
 import { AppError, blockedReason as rule, namesAllergen, orderStatus, statedLimits, travelMinutes, type Diet, type Dish } from './rules.ts';
 
-interface Restaurant { id: string; name: string; city: string; cuisine: string; lat: number; lng: number; rating: number; open_hours: string; is_open: boolean }
+export interface Restaurant { id: string; name: string; city: string; cuisine: string; lat: number; lng: number; rating: number; open_hours: string; is_open: boolean }
 export interface SearchInput {
   query?: string; cuisine?: string; diet?: Diet; exclude_allergens?: string[]; max_price?: number; min_rating?: number;
   max_eta_minutes?: number; min_spice?: number; max_spice?: number; limit?: number; sort?: 'rating' | 'price';
@@ -26,6 +27,8 @@ export async function createCommerce(db: Db) {
     'SELECT id, name, city, cuisine, lat, lng, rating, open_hours, is_open FROM restaurants ORDER BY id')).rows.map((r) => [r.id, r]));
   const dishes = new Map<string, Dish>((await db.query('SELECT * FROM dishes ORDER BY id')).rows.map((d) => [d.id, d]));
   const menus = Map.groupBy(dishes.values(), (d) => d.restaurant_id);
+
+  const tables = createTables(db, restaurants, menus);
 
   const restaurantOf = (id: string) => restaurants.get(id.trim().toUpperCase()) ?? fail('not_found', `No restaurant ${id}.`, 404);
   const dishOf = (id: string) => dishes.get(id.trim().toUpperCase()) ?? fail('not_found', `No dish ${id}.`, 404);
@@ -180,10 +183,10 @@ export async function createCommerce(db: Db) {
     return { cart: c, snapshot: JSON.stringify([c.items, c.total, user.address, user.lat, user.lng, budget]) };
   }
 
-  async function newConfirmation(q: Queryable, userId: string, snapshot: string, step: number) {
+  async function newConfirmation(q: Queryable, userId: string, snapshot: string, step: number, tableCode: string | null = null) {
     const { rows } = await q.query(
-      `INSERT INTO confirmations (id, user_id, snapshot, step, expires_at) VALUES ($1,$2,$3,$4, now() + $5 * interval '1 minute') RETURNING id, expires_at`,
-      [randomUUID(), userId, snapshot, step, CONFIRMATION_MINUTES]);
+      `INSERT INTO confirmations (id, user_id, snapshot, step, table_code, expires_at) VALUES ($1,$2,$3,$4,$6, now() + $5 * interval '1 minute') RETURNING id, expires_at`,
+      [randomUUID(), userId, snapshot, step, CONFIRMATION_MINUTES, tableCode]);
     return { confirmation_id: rows[0].id as string, expires_at: new Date(rows[0].expires_at).toISOString() };
   }
 
@@ -192,11 +195,12 @@ export async function createCommerce(db: Db) {
     ...(budget && total > budget ? [`The total of ₹${total} is above the budget of ₹${budget}.`] : []),
   ];
 
-  function preview(caller: User) {
+  /** With a table code this previews the group's order, otherwise the user's own cart. */
+  function preview(caller: User, tableCode?: string) {
     return db.tx(async (q) => {
       const user = await lockUser(q, caller);
-      const { cart: c, snapshot } = await checkedCart(user, q);
-      return { ...c, allergens: [...new Set(c.items.flatMap((i) => dishOf(i.dish_id).allergens))].sort(), address: user.address, ...(await newConfirmation(q, user.id, snapshot, 1)), will_ask_twice_because: reaskReasons(user, c.total) };
+      const { cart: c, snapshot } = tableCode ? await tables.order(user, tableCode, q) : await checkedCart(user, q);
+      return { ...c, allergens: [...new Set(c.items.flatMap((i) => dishOf(i.dish_id).allergens))].sort(), address: user.address, ...(await newConfirmation(q, user.id, snapshot, 1, tableCode)), will_ask_twice_because: tableCode ? reaskReasons(user, c.total, null) : reaskReasons(user, c.total) };
     });
   }
 
@@ -204,19 +208,21 @@ export async function createCommerce(db: Db) {
     return db.tx(async (q) => {
       const user = await lockUser(q, caller);
       const { rows } = await q.query(
-        'UPDATE confirmations SET used=true WHERE id::text=$1 AND user_id=$2 AND NOT used AND expires_at > now() RETURNING snapshot, step', [confirmationId, user.id]);
+        'UPDATE confirmations SET used=true WHERE id::text=$1 AND user_id=$2 AND NOT used AND expires_at > now() RETURNING snapshot, step, table_code', [confirmationId, user.id]);
       if (!rows[0]) fail('invalid_confirmation', 'This confirmation id is unknown, used or expired. Call preview_order and ask the user again.', 409);
-      const { cart: c, snapshot } = await checkedCart(user, q);
+      const code: string | null = rows[0].table_code;
+      const { cart: c, snapshot } = code ? await tables.order(user, code, q) : await checkedCart(user, q);
       if (snapshot !== rows[0].snapshot) fail('cart_changed', 'The cart, address or budget changed after the preview. Call preview_order and ask the user again.', 409);
 
-      const reasons = reaskReasons(user, c.total);
+      const reasons = code ? reaskReasons(user, c.total, null) : reaskReasons(user, c.total); // a group has its own limits
       if (reasons.length && rows[0].step === 1)
-        return { status: 'NEEDS_SECOND_CONFIRMATION' as const, reasons, total: c.total, ...(await newConfirmation(q, user.id, snapshot, 2)) };
+        return { status: 'NEEDS_SECOND_CONFIRMATION' as const, reasons, total: c.total, ...(await newConfirmation(q, user.id, snapshot, 2, code)) };
 
       const order = (await q.query(
         `INSERT INTO orders (id, user_id, restaurant_id, items, total, address, eta_minutes) VALUES ($1,$2,$3,$4::text::jsonb,$5,$6,$7) RETURNING *`,
         [randomUUID(), user.id, c.restaurant_id, JSON.stringify(c.items), c.total, user.address, c.eta_minutes])).rows[0];
-      await q.query('DELETE FROM cart_items WHERE user_id=$1', [user.id]);
+      if (code) await tables.close(code, order.id, q);
+      else await q.query('DELETE FROM cart_items WHERE user_id=$1', [user.id]);
       await q.query('UPDATE confirmations SET used=true WHERE user_id=$1', [user.id]); // an older preview must not order again
       return orderView(order);
     });
@@ -241,7 +247,7 @@ export async function createCommerce(db: Db) {
   const usuals = async (user: User) => (await db.query(
     `SELECT i->>'dish_id' AS dish_id, i->>'name' AS name, r.name AS restaurant_name, count(*)::int AS times
      FROM orders o JOIN restaurants r ON r.id = o.restaurant_id CROSS JOIN jsonb_array_elements(o.items) i
-     WHERE o.user_id=$1 AND o.cancelled_at IS NULL GROUP BY 1, 2, 3 ORDER BY times DESC, max(o.placed_at) DESC LIMIT 5`, [user.id])).rows as
+     WHERE o.user_id=$1 AND o.cancelled_at IS NULL AND i->>'for' IS NULL GROUP BY 1, 2, 3 ORDER BY times DESC, max(o.placed_at) DESC LIMIT 5`, [user.id])).rows as
     { dish_id: string; name: string; restaurant_name: string; times: number }[];
 
   function cancel(caller: User, orderId: string) {
@@ -254,7 +260,7 @@ export async function createCommerce(db: Db) {
     });
   }
 
-  return { search, menu, cart, addToCart, preview, place, track, orders, usuals, cancel };
+  return { search, menu, cart, addToCart, preview, place, track, orders, usuals, cancel, tables };
 }
 export type Commerce = Awaited<ReturnType<typeof createCommerce>>;
 

@@ -99,3 +99,31 @@ aside p { margin: 2px 0 0; color: var(--muted); }
   #log { padding: 16px; }
   #ideas { padding: 0 16px 12px; }
 }
+
+.open-table { width: fit-content; background: var(--yellow); color: var(--ink); font-weight: 600; padding: 11px 16px; border-radius: 12px; }
+
+/* Group table */
+#table-page { max-width: 640px; margin: 0 auto; padding: 0 20px 48px; }
+#table-page header { justify-content: space-between; }
+#table-page a { color: inherit; text-underline-offset: 3px; }
+#table-page header a { text-decoration: none; }
+#plan { padding: 22px 0 30px; }
+#plan h1 { font-size: clamp(34px, 9vw, 54px); }
+#plan .lead { margin-bottom: 18px; }
+.plates { list-style: none; margin: 0; padding: 0; border-top: 2px solid var(--ink); }
+.plates li { display: grid; grid-template-columns: 7.5em 1fr auto; gap: 0 14px; padding: 13px 0; border-bottom: 1px solid var(--line); }
+.plates b, .plates .dish { overflow-wrap: anywhere; }
+.plates .price { font-variant-numeric: tabular-nums; text-align: right; }
+.plates small { grid-column: 2; font-size: 14px; color: var(--muted); }
+.plates .remove { grid-column: 3; justify-self: end; border: 0; background: none; padding: 2px 0; font-size: 14px; color: var(--muted); text-decoration: underline; }
+#plan .total { border: 0; padding: 14px 0 0; margin: 0; }
+#plan details { margin: 10px 0 20px; font-size: 15px; color: var(--muted); }
+#plan summary { cursor: pointer; width: fit-content; }
+.for-you { background: var(--yellow); border-radius: 12px; padding: 12px 16px; font-weight: 600; }
+.quiet { color: var(--muted); margin: 0; }
+#order-error, #seat-error { color: var(--red); }
+#order-error:empty, #seat-error:empty { display: none; }
+#seat { background: var(--paper); border-radius: 18px; padding: 22px; display: grid; gap: 16px; }
+#seat h2 { margin: 0; }
+#seat select { padding-inline: 8px 2px; }
+#seat .primary { padding-block: 12px; }

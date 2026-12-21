@@ -1,4 +1,5 @@
 import { canListen, canSpeak, finishListening, hush, listen, listening, speak } from './voice.js';
+import { el, events } from './lib.js';
 
 const $ = (id) => document.getElementById(id);
 const DIETS = { veg: 'Vegetarian', jain: 'Jain', eggetarian: 'Eggetarian', nonveg: 'Non-vegetarian' };
@@ -13,13 +14,6 @@ let tracking = null;
 let mayConfirm = true; // a yes could place an order now, or we cannot be sure; speech is then never sent without a tap
 let heard = false; // the text in the box was spoken
 
-/** Builds elements with textContent, so text from the server or the model can never become HTML. */
-function el(tag, props = {}, ...children) {
-  const node = Object.assign(document.createElement(tag), props);
-  node.append(...children);
-  return node;
-}
-
 async function api(path, { method = 'GET', body, signal } = {}) {
   const res = await fetch(path, {
     method, signal, body: body && JSON.stringify(body),
@@ -31,15 +25,6 @@ async function api(path, { method = 'GET', body, signal } = {}) {
   throw new Error(error.message ?? 'Twiggy could not be reached. Please try again.');
 }
 const json = async (...args) => (await api(...args)).json();
-
-async function* events(res) {
-  let buffer = '';
-  for await (const text of res.body.pipeThrough(new TextDecoderStream())) {
-    const parts = (buffer + text).split('\n\n');
-    buffer = parts.pop();
-    for (const p of parts) yield JSON.parse(p.slice(6));
-  }
-}
 
 // Account and profile
 
@@ -148,7 +133,7 @@ async function send(text) {
   const label = el('summary', { textContent: 'Thinking' });
   const trace = el('details', { className: 'trace' }, label, steps);
   $('log').append(trace);
-  let reply = null, preview = null, finished = false;
+  let reply = null, preview = null, finished = false, tableCode = null;
   const down = () => { $('log').scrollTop = $('log').scrollHeight; };
   try {
     for await (const e of events(await api('/api/chat', { method: 'POST', body: { message: text } }))) {
@@ -163,6 +148,7 @@ async function send(text) {
       if (e.type === 'error') { reply?.remove(); reply = bubble('error', e.message); }
       if (e.type === 'preview') preview = e;
       if (e.type === 'order') track(e.order);
+      if (e.type === 'table') tableCode = e.code;
       if (e.type === 'cart') { showCart(e.cart); finished = true; } // always the last event
       down();
     }
@@ -175,6 +161,7 @@ async function send(text) {
       el('button', { className: 'primary', textContent: `Yes, order for ₹${preview.total}`, onclick: () => send('yes') }),
       el('button', { textContent: 'Not yet', onclick: (e) => { e.target.parentNode.remove(); $('message').focus(); } })));
   }
+  if (tableCode) $('log').append(el('a', { className: 'open-table', href: `table.html#${tableCode}`, textContent: 'Open the table and share it' }));
   down();
   mayConfirm = !!preview || !finished;
   busy = false;
@@ -193,6 +180,10 @@ $('new-chat').addEventListener('click', async () => {
   mayConfirm = false;
   $('log').replaceChildren();
   greet();
+});
+
+$('friends').addEventListener('click', async () => {
+  try { location.href = `table.html#${(await json('/api/tables', { method: 'POST', body: {} })).code}`; } catch (err) { bubble('error', err.message); }
 });
 
 // Voice

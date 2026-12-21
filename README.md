@@ -17,6 +17,7 @@ How it works, the data model and the trade-offs: [docs/ARCHITECTURE.md](docs/ARC
 | G1 Streaming with tool trace, G3 live tracking | Done |
 | G2 Memory of past orders | Built, not yet tested with a real model |
 | Bonus: Hinglish | Allergies, diets, budgets, yes and cancel are understood in Hindi words, in Latin or Devanagari letters |
+| Bonus: group orders | Done. Tested with four browsers at one table |
 | Bonus: voice | Built with the browser's own speech support. Tested with simulated speech, not yet with a real microphone |
 | Deployment | Set up for Vercel with Postgres, not live yet |
 
@@ -64,6 +65,13 @@ The server cannot see whether a third-party assistant really asked its user befo
 - It asks one question when the request has no usable clue, and otherwise picks a dish and shows a preview.
 - Free models have small quotas, so Genie moves to the next model when one is used up.
 
+## Order with friends
+
+Press "Order with friends" and share the link. Each friend joins from their phone, without an account, with their own diet, allergies, budget and wish.
+Code checks every open restaurant and picks one that is safe for everyone, with a dish and a price per person. Everyone's page updates when someone saves a change.
+If nothing works, the person whose budget is too low is told the smallest amount that would help. The others do not see the amount.
+How the choice is made: [Group table](docs/ARCHITECTURE.md#group-table).
+
 ## Voice
 
 Tap the mic, choose the language and speak. Replies to spoken messages are read aloud; a tick box does this for every reply.
@@ -77,3 +85,4 @@ The browser turns speech into text and may use its own online service for it. Ou
 | 21 Dec 2026 | Claude Code | Wrote the backend, MCP server, tests and this README from the contest brief |
 | 21 Dec 2026 | Claude Code | Wrote the Genie agent and web page, and tested them in a browser and with real models |
 | 21 Dec 2026 | Claude Code | Wrote the evals, trap tasks, Hinglish and voice. A separate Claude agent attacked the finished app; its findings, such as an allergy lost beside an unknown word, were fixed |
+| 22 Dec 2026 | Claude Code | Wrote the group table: solver, page and tests |

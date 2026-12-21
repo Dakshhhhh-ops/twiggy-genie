@@ -25,13 +25,19 @@ CREATE TABLE IF NOT EXISTS cart_items (
   quantity int NOT NULL CHECK (quantity BETWEEN 1 AND 50), PRIMARY KEY (user_id, dish_id));
 CREATE TABLE IF NOT EXISTS confirmations (
   id uuid PRIMARY KEY, user_id uuid NOT NULL REFERENCES users ON DELETE CASCADE, snapshot text NOT NULL,
-  step int NOT NULL, expires_at timestamptz NOT NULL, used boolean NOT NULL DEFAULT false);
+  step int NOT NULL, table_code text, expires_at timestamptz NOT NULL, used boolean NOT NULL DEFAULT false);
 CREATE TABLE IF NOT EXISTS orders (
   id uuid PRIMARY KEY, user_id uuid NOT NULL REFERENCES users ON DELETE CASCADE, restaurant_id text NOT NULL REFERENCES restaurants,
   items jsonb NOT NULL, total int NOT NULL, address text NOT NULL, eta_minutes int NOT NULL,
   placed_at timestamptz NOT NULL DEFAULT now(), cancelled_at timestamptz);
 CREATE TABLE IF NOT EXISTS chats (
   user_id uuid PRIMARY KEY REFERENCES users ON DELETE CASCADE, messages jsonb NOT NULL, pending text, limits jsonb NOT NULL);
+CREATE TABLE IF NOT EXISTS tables (
+  code text PRIMARY KEY, host_id uuid NOT NULL REFERENCES users ON DELETE CASCADE, cap int, version int NOT NULL DEFAULT 1,
+  order_id uuid REFERENCES orders, expires_at timestamptz NOT NULL);
+CREATE TABLE IF NOT EXISTS diners (
+  id uuid PRIMARY KEY, code text NOT NULL REFERENCES tables ON DELETE CASCADE, key_hash text, name text NOT NULL,
+  diet text NOT NULL, allergens jsonb NOT NULL, budget int, craving text NOT NULL, joined_at timestamptz NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS hits (key text PRIMARY KEY, n int NOT NULL, resets_at timestamptz NOT NULL);
 CREATE INDEX IF NOT EXISTS orders_by_user ON orders (user_id, placed_at DESC);`;
 

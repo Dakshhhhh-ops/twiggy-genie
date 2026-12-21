@@ -9,6 +9,7 @@ import type { Db } from './db.ts';
 import { createLlm, type Llm } from './llm.ts';
 import { buildMcpServer } from './mcp.ts';
 import { AppError, DIETS, parseAllergens } from './rules.ts';
+import { DinerInput, type Who } from './table.ts';
 
 const num = z.coerce.number().optional();
 const SearchQuery = z.object({
@@ -85,6 +86,43 @@ export async function createApp(db: Db, llm: Llm = createLlm()) {
   app.get('/api/orders', async (req, res) => { res.json({ orders: await shop.orders(await me(req)) }); });
   app.get('/api/orders/:id', async (req, res) => { res.json(await shop.track(await me(req), req.params.id)); });
   app.post('/api/orders/:id/cancel', async (req, res) => { res.json(await shop.cancel(await me(req), req.params.id)); });
+
+  // Group orders. The host is signed in; a guest sends the key they got when joining.
+  const who = async (req: Request): Promise<Who> => ({ user: req.headers.authorization ? await me(req) : undefined, key: req.get('x-table-key') });
+  app.post('/api/tables', async (req, res) => {
+    const user = await me(req);
+    await limit(`table:${user.id}`, 20, 60);
+    const { cap } = z.object({ cap: z.number().int().positive().max(100_000).nullish() }).parse(req.body ?? {});
+    res.status(201).json(await shop.tables.open(user, cap ?? null));
+  });
+  app.get('/api/tables/:code', async (req, res) => {
+    await limit(`look:${req.ip}`, 300, 10); // codes have 39 bits, and this stops anyone trying them all
+    res.json(await shop.tables.view(req.params.code, await who(req)));
+  });
+  app.put('/api/tables/:code/me', async (req, res) => {
+    await limit(`sit:${req.ip}`, 60, 10);
+    res.json(await shop.tables.sit(req.params.code, await who(req), DinerInput.parse(req.body)));
+  });
+  app.delete('/api/tables/:code/people/:id', async (req, res) => {
+    await shop.tables.leave(req.params.code, await who(req), req.params.id);
+    res.status(204).end();
+  });
+  app.post('/api/tables/:code/preview', async (req, res) => { res.json(await shop.preview(await me(req), req.params.code)); });
+  app.get('/api/tables/:code/events', async (req, res) => {
+    await limit(`look:${req.ip}`, 300, 10);
+    const person = await who(req);
+    let last = await shop.tables.view(req.params.code, person);
+    const send = stream(res);
+    send(last);
+    for (let i = 0; i < 25 && !res.destroyed; i++) {
+      await sleep(2000);
+      const next = await shop.tables.view(req.params.code, person).catch(() => null);
+      if (!next) break;
+      if (next.version !== last.version || next.order?.status !== last.order?.status) send(next);
+      last = next;
+    }
+    res.end();
+  });
 
   app.get('/api/chat', async (req, res) => { res.json({ messages: await genie.history((await me(req)).id) }); });
   app.delete('/api/chat', async (req, res) => {

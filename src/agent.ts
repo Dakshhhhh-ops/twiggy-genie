@@ -56,6 +56,11 @@ const CLAIM = /\b(?:order|it|i|i've|i have)(?:'s| is| has| have)?(?: now| just)?
 const claims = (s: string) => CLAIM.test(s) && !/\b(?:once|if|when|after|until|before|not)\b/i.test(s);
 const sentences = (text: string) => text.split(/(?<=[.!?।])\s+|\n+/).filter(Boolean);
 
+/** Group tools are offered only when the message is about a group, so ordinary orders keep a short prompt. */
+export const aboutGroup = (text: string) => /\b(?:group|friends?|everyone|everybody|table|party|dost|doston|sab(?:ke)?|flatmates?|colleagues?)\b/i.test(text);
+const GROUP_TOOLS = ['start_group_order', 'group_plan', 'preview_group_order'];
+const GROUP_PROMPT = 'Group orders: when several people should each choose, call start_group_order and tell the user to share the link shown below. Never ask for the friends\' diets yourself. For questions about the table call group_plan; when the user wants to order for the table call preview_group_order. Never guess anyone\'s diet, allergy or budget.';
+
 /** Tool results as short lines: free models allow few tokens per minute. */
 function forModel(name: string, data: any): string {
   const dish = (d: any) =>
@@ -68,7 +73,8 @@ function forModel(name: string, data: any): string {
         `${r.restaurant_id} ${r.name} (${r.cuisine}, rated ${r.rating})\n${r.dishes.slice(0, 4).map((d: any) => `  ${dish(d)}`).join('\n')}`),
     ].join('\n');
   if (name === 'get_menu') return `${data.name} ${data.is_open ? 'open' : 'CLOSED'}\n${data.dishes.map(dish).join('\n')}`;
-  if (name === 'preview_order') {
+  if (name === 'group_plan') return JSON.stringify({ people: data.people.map((p: any) => p.name), plan: data.plan, problem: data.problem });
+  if (name === 'preview_order' || name === 'preview_group_order') {
     const { confirmation_id, expires_at, ...rest } = data;
     return JSON.stringify(rest);
   }
@@ -110,7 +116,7 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm) {
     // Genie is an ordinary MCP client of the same server that other assistants use.
     const mcp = new Client({ name: 'genie', version: '1.0.0' });
     const [near, far] = InMemoryTransport.createLinkedPair();
-    await Promise.all([buildMcpServer(shop, user).connect(far), mcp.connect(near)]);
+    await Promise.all([buildMcpServer(shop, user, { groups: true }).connect(far), mcp.connect(near)]);
     const call = async (name: string, args: Record<string, unknown>) => {
       emit({ type: 'tool', name, args });
       const r = await mcp.callTool({ name, arguments: args }) as any;
@@ -150,10 +156,10 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm) {
     }
 
     async function think() {
-      const tools = (await mcp.listTools()).tools.filter((t) => t.name !== 'place_order' && (t.name !== 'cancel_order' || wantsCancel(text)))
+      const tools = (await mcp.listTools()).tools.filter((t) => t.name !== 'place_order' && (t.name !== 'cancel_order' || wantsCancel(text)) && (!GROUP_TOOLS.includes(t.name) || aboutGroup(text)))
         .map((t) => ({ type: 'function' as const, function: { name: t.name, description: t.description ?? '', parameters: t.inputSchema } }));
       // Built once per turn: a cart refreshed halfway makes the model think its own additions were already there.
-      const system = [PROMPT, await context(user)].map((content) => ({ role: 'system' as const, content }));
+      const system = [aboutGroup(text) ? `${PROMPT}\n\n${GROUP_PROMPT}` : PROMPT, await context(user)].map((content) => ({ role: 'system' as const, content }));
       let preview: any = null;
       let informed = false; // a tool reported on a real order in this turn, so the model may talk about it
       let changed = false; // the cart was changed in this turn and has something in it
@@ -175,7 +181,8 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm) {
             const r = await call(name, args);
             content = r.ok ? forModel(name, r.data) : r.raw;
             if (r.ok && ['track_order', 'cancel_order'].includes(name)) informed = true;
-            if (r.ok && name === 'preview_order') preview = r.data;
+            if (r.ok && ['preview_order', 'preview_group_order'].includes(name)) preview = r.data;
+            if (r.ok && name === 'start_group_order') emit({ type: 'table', code: r.data.code });
             if (r.ok && name === 'add_to_cart') { changed = r.data.items.length > 0; preview = null; }
           } catch (e) { content = `Bad tool call: ${(e as Error).message}`; }
           chat.messages.push({ role: 'tool', tool_call_id: c.id, content });
@@ -195,7 +202,7 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm) {
       chat.pending = p.confirmation_id;
       emit({ type: 'preview', total: p.total, again: false });
       const kept = sentences(modelText).filter((s) => !/\?|₹|\brs\b|\breply\b|\bconfirm|\blet me know\b|^note:/i.test(s) && !s.includes(p.restaurant_name)).join(' ').trim();
-      const items = p.items.map((i: any) => `${i.quantity} x ${i.name}`).join(', ');
+      const items = p.items.map((i: any) => `${i.for ? `${i.for}: ` : `${i.quantity} x `}${i.name}`).join(', ');
       return `${kept ? `${kept}\n\n` : ''}${items} from ${p.restaurant_name}, ₹${p.total}, about ${p.eta_minutes} minutes, to ${p.address}. ${p.allergens.length ? `Contains ${p.allergens.join(', ').replace('_', ' ')}` : 'It has none of the allergens we track'}.${p.will_ask_twice_because.map((r: string) => ` Note: ${r}`).join('')} Reply yes to place this order.`;
     }
   }
@@ -236,6 +243,8 @@ function readError(raw: string): string {
 
 function summary(name: string, d: any): string {
   if (name === 'search_restaurants') return `${d.total_restaurants} restaurants, ${d.dishes_hidden_by_diet_or_allergens} dishes hidden for safety`;
+  if (name === 'start_group_order') return `table ${d.code} is open`;
+  if (name === 'group_plan') return d.plan ? `${d.plan.works} of ${d.plan.checked} restaurants work for ${d.people.length} people` : 'no plan yet';
   if (name === 'get_menu') return `${d.dishes.length} dishes at ${d.name}`;
   if (d.items && !d.status) return `${d.items.reduce((n: number, i: any) => n + i.quantity, 0)} in cart, ₹${d.total}`;
   return d.status;

@@ -1,0 +1,138 @@
+import assert from 'node:assert/strict';
+import type { AddressInfo } from 'node:net';
+import { after, test } from 'node:test';
+import { aboutGroup } from '../src/agent.ts';
+import { createApp } from '../src/app.ts';
+import { openDb } from '../src/db.ts';
+import type { Llm, Reply } from '../src/llm.ts';
+import { blockedReason, type Diet } from '../src/rules.ts';
+
+const db = await openDb();
+const script: Partial<Reply>[] = [], seen: string[][] = [];
+const llm: Llm = async (_m, tools) => { seen.push(tools.map((t) => t.function.name)); return { content: '', ...script.shift() }; };
+const http = (await createApp(db, llm)).listen(0);
+await new Promise((r) => http.once('listening', r));
+after(() => http.close());
+const base = `http://localhost:${(http.address() as AddressInfo).port}`;
+
+async function call(method: string, path: string, { token, key, body }: { token?: string; key?: string; body?: unknown } = {}) {
+  const res = await fetch(base + path, { method, body: body === undefined ? undefined : JSON.stringify(body),
+    headers: { 'content-type': 'application/json', ...(token && { authorization: `Bearer ${token}` }), ...(key && { 'x-table-key': key }) } });
+  const text = await res.text();
+  return { status: res.status, ...(text.startsWith('{') ? JSON.parse(text) : { text }) } as any;
+}
+const host = async (p: object = {}) => (await call('POST', '/api/eval/token', { body: { diet: 'veg', allergens: [], city: 'Bengaluru', ...p } })).token as string;
+const guest = (name: string, p: object = {}) => ({ name, diet: 'nonveg', allergens: [], ...p });
+async function table(token: string, people: object[], cap?: number) {
+  const { code } = await call('POST', '/api/tables', { token, body: { cap } });
+  const keys: string[] = [];
+  for (const body of people) keys.push((await call('PUT', `/api/tables/${code}/me`, { body })).key);
+  return { code, keys, url: `/api/tables/${code}` };
+}
+const FOUR = [guest('Asha', { diet: 'jain' }), guest('Ben', { diet: 'veg', craving: 'dosa, no peanuts' }), guest('Chirag', { budget: 250, craving: 'chicken' })];
+
+test('four people with different needs get one safe order', async () => {
+  const token = await host();
+  const { url, keys } = await table(token, FOUR);
+  const seen = await call('GET', url, { token });
+  assert.equal(seen.plan.picks.length, 4);
+  assert.ok(seen.plan.works >= 1 && seen.plan.works < seen.plan.checked);
+  const needs: [Diet, string[]][] = [['veg', []], ['jain', []], ['veg', ['peanut']], ['nonveg', []]];
+  const dishes = new Map((await db.query('SELECT * FROM dishes')).rows.map((d) => [d.id, d]));
+  seen.plan.picks.forEach((p: any, i: number) => assert.equal(blockedReason(dishes.get(p.dish_id), ...needs[i]), null, p.for));
+  assert.ok(seen.plan.picks[3].price <= 250);
+
+  const preview = await call('POST', `${url}/preview`, { token });
+  assert.equal(preview.total, seen.plan.total);
+  const order = await call('POST', '/api/orders', { token, body: { confirmation_id: preview.confirmation_id } });
+  assert.equal(order.status, 'PLACED');
+  assert.deepEqual(order.items.map((i: any) => i.for), ['Host', 'Asha', 'Ben', 'Chirag']);
+  assert.equal((await call('GET', url, { key: keys[0] })).order.status, 'PLACED', 'guests can follow the order');
+  assert.equal((await call('PUT', `${url}/me`, { key: keys[0], body: guest('Asha') })).error, 'table_closed');
+  assert.equal((await call('POST', `${url}/preview`, { token })).error, 'table_closed');
+});
+
+test('a change after the preview, by anyone, cancels that preview', async () => {
+  const token = await host();
+  const { url, keys, code } = await table(token, FOUR);
+  const place = async (change: () => Promise<any>) => {
+    const { confirmation_id } = await call('POST', `${url}/preview`, { token });
+    await change();
+    return (await call('POST', '/api/orders', { token, body: { confirmation_id } })).error;
+  };
+  assert.equal(await place(() => call('PUT', `${url}/me`, { key: keys[2], body: guest('Chirag', { allergens: ['dairy', 'gluten'], budget: 250 }) })), 'cart_changed');
+  assert.equal(await place(() => call('PUT', `/api/tables/${code}/me`, { body: guest('Late') })), 'cart_changed');
+  const { confirmation_id } = await call('POST', `${url}/preview`, { token });
+  const tries = await Promise.all(Array.from({ length: 12 }, () => call('POST', '/api/orders', { token, body: { confirmation_id } })));
+  assert.equal(tries.filter((t) => t.status === 'PLACED').length, 1, 'twelve taps, one order');
+});
+
+test('nobody sees another person\'s diet, allergens or budget', async () => {
+  const token = await host({ budget: 777 });
+  const { url, keys } = await table(token, [guest('Asha', { diet: 'jain', allergens: ['soy'], budget: 431 }), guest('Ben')]);
+  for (const who of [{ token }, { key: keys[1] }]) {
+    const { plan, ...rest } = await call('GET', url, who);
+    assert.doesNotMatch(JSON.stringify(rest), /jain|soy|431/);
+    assert.ok(plan.picks.every((p: any) => !('budget' in p) && !('diet' in p)));
+  }
+  const stranger = await call('GET', url);
+  assert.equal(stranger.plan, null);
+  assert.equal(stranger.you, null);
+});
+
+test('when budgets clash, only the owner learns the amount', async () => {
+  const token = await host();
+  const { url, keys } = await table(token, [guest('Asha', { budget: 20 }), guest('Ben')]);
+  const asha = await call('GET', url, { key: keys[0] }), ben = await call('GET', url, { key: keys[1] }), mine = await call('GET', url, { token });
+  const to = Number(/₹(\d+)/.exec(asha.problem.for_you)![1]);
+  for (const other of [ben, mine]) { assert.deepEqual(other.problem.waiting_for, ['Asha']); assert.doesNotMatch(JSON.stringify(other), /₹\d/); }
+  assert.equal((await call('POST', `${url}/preview`, { token })).error, 'no_plan');
+  await call('PUT', `${url}/me`, { key: keys[0], body: guest('Asha', { budget: to }) });
+  assert.ok((await call('GET', url, { token })).plan, 'the suggested amount works');
+});
+
+test('seats and orders belong to their owners', async () => {
+  const token = await host(), other = await host();
+  const { url, keys, code } = await table(token, [guest('Asha'), guest('Ben')]);
+  const [, asha] = (await call('GET', url, { token })).people;
+  assert.equal((await call('DELETE', `${url}/people/${asha.id}`, { key: keys[1] })).status, 403);
+  assert.equal((await call('POST', `${url}/preview`, { token: other })).status, 403);
+  assert.equal((await call('POST', `${url}/preview`, { key: keys[0] })).status, 401);
+  const { confirmation_id } = await call('POST', `${url}/preview`, { token });
+  assert.equal((await call('POST', '/api/orders', { token: other, body: { confirmation_id } })).error, 'invalid_confirmation');
+  assert.equal((await call('DELETE', `${url}/people/${asha.id}`, { key: keys[0] })).status, 204);
+  assert.equal((await call('GET', url, { token })).people.length, 2);
+  assert.equal((await call('GET', '/api/tables/AAAAAAAA')).status, 404);
+  assert.equal((await call('PUT', `${url}/me`, { body: guest('X', { allergens: ['sesame'] }) })).status, 400);
+  for (let i = 0; i < 8; i++) await call('PUT', `${url}/me`, { body: guest(`P${i}`) });
+  assert.equal((await call('PUT', `/api/tables/${code}/me`, { body: guest('Eleventh') })).error, 'table_full');
+});
+
+test('a big table asks twice above ₹2,000, and the host\'s own cart is untouched', async () => {
+  const token = await host();
+  await call('POST', '/api/cart/items', { token, body: { dish_id: 'D0001' } });
+  const { url } = await table(token, Array.from({ length: 9 }, (_, i) => guest(`P${i}`, { craving: 'butter chicken' })));
+  const preview = await call('POST', `${url}/preview`, { token });
+  assert.ok(preview.total > 2000);
+  const first = await call('POST', '/api/orders', { token, body: { confirmation_id: preview.confirmation_id } });
+  assert.equal(first.status, 'NEEDS_SECOND_CONFIRMATION');
+  assert.equal((await call('POST', '/api/orders', { token, body: { confirmation_id: first.confirmation_id } })).status, 'PLACED');
+  assert.equal((await call('GET', '/api/cart', { token })).items.length, 1);
+});
+
+test('Genie opens a table and orders for it only after a yes', async () => {
+  const token = await host();
+  const use = (name: string): Partial<Reply> => ({ tool_calls: [{ id: 'x', type: 'function', function: { name, arguments: '{}' } }] });
+  const say = async (message: string, ...replies: Partial<Reply>[]) => {
+    script.splice(0, Infinity, ...replies);
+    return (await call('POST', '/api/chat', { token, body: { message } })).text.split('\n').filter((l: string) => l.startsWith('data: ')).map((l: string) => JSON.parse(l.slice(6)));
+  };
+  const code = (await say('dinner with friends', use('start_group_order'), { content: 'Share the link.' })).find((e: any) => e.type === 'table').code;
+  await call('PUT', `/api/tables/${code}/me`, { body: guest('Asha', { diet: 'jain' }) });
+  const events = await say('order for the table', use('preview_group_order'), { content: 'Everyone is covered.' });
+  assert.match(events.findLast((e: any) => e.type === 'message').text, /Host: .*Asha: .*Reply yes/s);
+  assert.ok((await say('yes')).some((e: any) => e.type === 'order' && e.order.items[1].for === 'Asha'));
+  await say('a dosa', { content: 'Which one?' });
+  assert.ok(!seen.at(-1)!.includes('start_group_order'), 'ordinary chats do not see the group tools');
+  assert.ok(!aboutGroup('order 10 paneer biryanis for the office') && !aboutGroup('Biryani for two') && aboutGroup('sab doston ke liye khana'));
+});

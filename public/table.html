@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Eat together, Twiggy Genie</title>
+  <meta name="description" content="One restaurant that is safe for everyone at the table.">
+  <meta name="referrer" content="no-referrer">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%230b6b4f'/><path d='M7 15h18a9 9 0 0 1-18 0z' fill='%23ffd23f'/></svg>">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Familjen+Grotesk:wght@400;500;600;700&display=swap">
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="table.js"></script>
+</head>
+<body>
+  <main id="table-page">
+    <header><a href="/"><strong>Twiggy Genie</strong></a><button id="share" hidden>Share link</button></header>
+    <section id="plan" aria-live="polite"><h1>Finding your table</h1></section>
+    <form id="seat" hidden>
+      <h2 id="seat-title">Take a seat</h2>
+      <p class="quiet">Only dishes are shown to the table. Your diet, allergies and budget stay private.</p>
+      <label>Name <input name="name" maxlength="40" autocomplete="given-name" required></label>
+      <label>What do you feel like? <input name="craving" maxlength="100" placeholder="Optional, e.g. dosa or chicken"></label>
+      <div class="pair">
+        <label>Diet
+          <select name="diet"><option value="veg">Vegetarian</option><option value="jain">Jain</option><option value="eggetarian">Eggetarian</option><option value="nonveg">Non-vegetarian</option></select>
+        </label>
+        <label>Your budget (₹) <input name="budget" type="number" min="1" step="1" inputmode="numeric" placeholder="Optional"></label>
+      </div>
+    <div class="allergens" role="group" aria-labelledby="seat-allergens">
+      <span id="seat-allergens">Allergies</span>
+      <label><input type="checkbox" name="allergens" value="peanut"> Peanut</label>
+      <label><input type="checkbox" name="allergens" value="tree_nut"> Tree nut</label>
+      <label><input type="checkbox" name="allergens" value="dairy"> Dairy</label>
+      <label><input type="checkbox" name="allergens" value="gluten"> Gluten</label>
+      <label><input type="checkbox" name="allergens" value="soy"> Soy</label>
+      <label><input type="checkbox" name="allergens" value="egg"> Egg</label>
+      <label><input type="checkbox" name="allergens" value="shellfish"> Shellfish</label>
+    </div>
+      <p id="seat-error" role="alert"></p>
+      <button class="primary" id="save">Join the table</button>
+    </form>
+  </main>
+</body>
+</html>

@@ -63,6 +63,7 @@ The model usually searches first; that step is left out here. The second yes is 
 | `confirmations` | Snapshot, step (1 or 2), expiry, used or not |
 | `orders` | Copy of the items, prices and address, plus placed and cancelled times |
 | `chats` | Messages, the waiting confirmation id, limits stated in chat |
+| `tables`, `diners` | A group order: host, limit for the bill, version, and each person's diet, allergens, budget and wish |
 | `hits` | Rate-limit counters, shared by all server instances |
 
 **Why a confirmation stores a snapshot.** It holds the dishes, quantities, prices, total, address and budget at the time of the preview. `place_order` builds the same text from the current cart and compares them. If they differ, nothing is ordered. A bare "confirmed" flag could approve a cart that changed afterwards.
@@ -90,6 +91,36 @@ External assistants do get `place_order`, because the contest contract needs it 
 ## Ask or act
 
 The prompt tells the model to act on any real clue (dish, cuisine, diet, limit) and to ask one question when there is none. One case is decided in code: if a message has a meal word such as "food" or "dinner" and also a diet, allergen or budget, `mustSearch` makes the model start with a tool call. The model still chooses which tool.
+
+## Group table
+
+The host shares a link. Each friend opens it on their own phone, without an account, and enters a diet, allergies, a budget and what they feel like eating. After every change `solve.ts` looks at every open restaurant in the city and picks one restaurant and one dish per person. No model takes part.
+
+**The problem.** Four people and 25 dishes give about 390,000 possible meals in one restaurant, and about 7 million across the 18 open restaurants in Bengaluru. With a limit on the bill this is a [multiple-choice knapsack](https://en.wikipedia.org/wiki/List_of_knapsack_problems): one dish from each person's list, within one total.
+
+**What counts as best**, in this order:
+
+1. The least happy person is as happy as possible (max-min fairness). A plan that delights three people and ignores the fourth loses.
+2. The total happiness is highest.
+3. The bill is lowest.
+
+Happiness is 0 to 100: half for matching the wish, half for the rating. Diet and allergies are not part of the score. A dish that breaks them is removed before scoring, and `blockedReason` runs again on every dish when the order is placed.
+
+**How it stays exact and fast.** First the solver finds the highest happiness that everyone can reach at once within the limit. Then it adds one person at a time and keeps only the pairs of cost and happiness that no other pair beats on both (a Pareto front). That list has at most 100 entries per person seated, however many meals exist. It takes a few milliseconds.
+
+A greedy choice, giving each person their best affordable dish in turn, is simpler but wrong: an early expensive dish can leave the last person with nothing. A test compares the solver with trying every meal on 400 random tables.
+
+**When nothing works**, `explain` drops one limit at a time to find a smallest set that clashes, then finds the lowest amount that makes a plan possible. It never suggests changing a diet or an allergy.
+
+**Privacy.** Everyone sees who gets which dish. Diets, allergies and budgets are sent only to their owner. "Raise your budget to ₹100" goes to that person; the others only see that the table is waiting for them, so they do learn that a budget is the reason.
+
+**Ordering.** Only the host can order. The usual confirmation applies, with the people at the table included in the snapshot. If anyone changes something after the preview so that the plan changes, the old confirmation orders nothing.
+
+| Choice | Cost |
+|---|---|
+| One dish per person, one restaurant | No shared starters or drinks |
+| Happiness is a simple formula | It matches words in dish and cuisine names, so "something light" is not understood |
+| The live stream reads the table and solves again every 2 seconds for each open page | A few small queries and milliseconds each time, instead of a message service. Fine for a demo; with many tables, use Postgres notifications |
 
 ## Limits stated in chat
 
