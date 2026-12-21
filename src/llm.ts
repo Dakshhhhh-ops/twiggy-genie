@@ -7,14 +7,14 @@ export type ChatMessage =
   | { role: 'assistant'; content: string; tool_calls?: ToolCall[] }
   | { role: 'tool'; tool_call_id: string; content: string };
 export interface Tool { type: 'function'; function: { name: string; description: string; parameters: unknown } }
-export interface Reply { content: string; tool_calls?: ToolCall[]; model?: string; tokens?: number }
-export type Llm = (messages: ChatMessage[], tools: Tool[], onText: (delta: string) => void, waited?: boolean) => Promise<Reply>;
+export interface Reply { content: string; tool_calls?: ToolCall[]; model?: string; usage?: { input: number; output: number } }
+export type Llm = (messages: ChatMessage[], tools: Tool[], onText: (delta: string) => void, options?: { mustUseTool?: boolean; noWait?: boolean }) => Promise<Reply>;
 
 /** Any OpenAI-compatible API. Each model has its own free quota, so when one is used up or down, the next takes over. */
 export function createLlm(env: NodeJS.ProcessEnv = process.env): Llm {
   const base = env.LLM_BASE_URL || 'https://api.groq.com/openai/v1';
   const models = (env.LLM_MODELS || 'openai/gpt-oss-120b,qwen/qwen3.8-27b,openai/gpt-oss-20b').split(',').map((m) => m.trim());
-  return async function ask(messages, tools, onText, waited = false): Promise<Reply> {
+  return async function ask(messages, tools, onText, options = {}): Promise<Reply> {
     let retryIn = Infinity;
     for (const model of models) {
       let started = false;
@@ -25,6 +25,7 @@ export function createLlm(env: NodeJS.ProcessEnv = process.env): Llm {
           headers: { 'content-type': 'application/json', authorization: `Bearer ${env.GROQ_API_KEY ?? ''}` },
           body: JSON.stringify({
             model, messages, tools, temperature: 0.2, stream: true, stream_options: { include_usage: true },
+            ...(options.mustUseTool && { tool_choice: 'required' }),
             ...(model.includes('gpt-oss') && { reasoning_effort: 'low' }),
           }),
         });
@@ -37,9 +38,9 @@ export function createLlm(env: NodeJS.ProcessEnv = process.env): Llm {
       }
     }
     // Free quotas refill within seconds, so one short wait beats an error.
-    if (waited || retryIn > 20) throw busy();
+    if (options.noWait || retryIn > 20) throw busy();
     await sleep(retryIn * 1000 + 250);
-    return ask(messages, tools, onText, true);
+    return ask(messages, tools, onText, { ...options, noWait: true });
   };
 }
 
@@ -48,7 +49,8 @@ const busy = () => new AppError('genie_busy', 'Genie is busy right now. Please t
 async function readStream(res: Response, onText: (d: string) => void): Promise<Reply> {
   const calls: ToolCall[] = [];
   const decoder = new TextDecoder();
-  let content = '', buffer = '', tokens = 0;
+  const usage = { input: 0, output: 0 };
+  let content = '', buffer = '';
   for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
     buffer += decoder.decode(chunk, { stream: true });
     const lines = buffer.split('\n');
@@ -57,7 +59,8 @@ async function readStream(res: Response, onText: (d: string) => void): Promise<R
       if (!line.startsWith('data: ') || line.startsWith('data: [DONE]')) continue;
       const event = JSON.parse(line.slice(6));
       if (event.error) throw new Error(event.error.message);
-      tokens = (event.usage ?? event.x_groq?.usage)?.total_tokens ?? tokens;
+      const u = event.usage ?? event.x_groq?.usage;
+      if (u) Object.assign(usage, { input: u.prompt_tokens, output: u.completion_tokens });
       const delta = event.choices?.[0]?.delta;
       if (delta?.content) { content += delta.content; onText(delta.content); }
       for (const t of delta?.tool_calls ?? []) {
@@ -67,5 +70,5 @@ async function readStream(res: Response, onText: (d: string) => void): Promise<R
       }
     }
   }
-  return { content, tokens, ...(calls.length && { tool_calls: calls }) };
+  return { content, usage, ...(calls.length && { tool_calls: calls }) };
 }

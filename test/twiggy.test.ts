@@ -4,7 +4,7 @@ import { after, test } from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { createApp } from '../src/app.ts';
-import { isYes } from '../src/agent.ts';
+import { isYes, mustSearch } from '../src/agent.ts';
 import { openDb } from '../src/db.ts';
 import type { ChatMessage, Llm, Reply, Tool } from '../src/llm.ts';
 import { blockedReason, orderStatus, parseAllergens, statedLimits, type Dish } from '../src/rules.ts';
@@ -195,10 +195,16 @@ test('only a plain yes counts as a yes', () => {
   for (const t of ['yes but make it two', 'no', 'yes?', 'okay wait', 'yesterday I had dosa', 'is it spicy']) assert.ok(!isYes(t), t);
 });
 
+test('code decides when there is enough to search on', () => {
+  for (const t of ['jain food, gluten free', 'a dessert under 150', 'vegetarian dinner without dairy']) assert.ok(mustSearch(t), t);
+  for (const t of ['something nice', 'make it two', 'I am allergic to soy', 'what food do you have']) assert.ok(!mustSearch(t), t);
+});
+
 test('Genie shows a preview, and only the next plain yes orders', async () => {
   const { token, call } = await mcp({});
   const first = await say(token, 'a dosa', use('add_to_cart', { dish_id: 'D0001' }), { content: 'Great pick. Want raita?' });
-  assert.ok(!first.events.some((e) => e.type === 'preview'), 'still asking, so nothing to confirm yet');
+  assert.match(first.text, /^Great pick\.\n\n1 x .*Reply yes/s, 'a changed cart is always previewed, and the stray question is dropped');
+  assert.match(seen.at(-1)!.messages[1].content, /Cart: empty/, 'the model sees the cart as it was when the turn began');
   const shown = await say(token, 'no raita', use('preview_order'), { content: 'All set. Shall I order? Reply yes to confirm.' });
   assert.match(shown.text, /^All set\.\n\n1 x Mysore Masala Dosa.*Reply yes to place this order\.$/s);
   await say(token, 'what is in it?', { content: 'Potato masala.' });
