@@ -1,9 +1,12 @@
+import { setTimeout as sleep } from 'node:timers/promises';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { z } from 'zod';
+import { createAgent } from './agent.ts';
 import { createUser, login, LoginInput, ProfileInput, SignupInput, updateProfile, userFromHeader } from './auth.ts';
 import { createCommerce } from './commerce.ts';
 import type { Db } from './db.ts';
+import { createLlm, type Llm } from './llm.ts';
 import { buildMcpServer } from './mcp.ts';
 import { AppError, DIETS, parseAllergens } from './rules.ts';
 
@@ -17,24 +20,47 @@ const CartInput = z.object({
   dish_id: z.string(), quantity: z.number().int().min(0).max(50).default(1), mode: z.enum(['add', 'set']).default('add'), replace_cart: z.boolean().default(false),
 });
 
-export async function createApp(db: Db) {
+export async function createApp(db: Db, llm: Llm = createLlm()) {
   const shop = await createCommerce(db);
+  const genie = createAgent(db, shop, llm);
   const app = express();
   app.disable('x-powered-by');
+  app.set('trust proxy', 1);
+  app.use(express.static('public'));
   app.use(express.json({ limit: '100kb' }));
   const me = (req: Request) => userFromHeader(db, req.headers.authorization);
+
+  /** Counted in Postgres, because serverless instances share no memory. */
+  async function limit(key: string, max: number, minutes: number) {
+    const { rows } = await db.query(
+      `INSERT INTO hits VALUES ($1, 1, now() + $2 * interval '1 minute') ON CONFLICT (key) DO UPDATE SET
+         n = CASE WHEN hits.resets_at < now() THEN 1 ELSE hits.n + 1 END,
+         resets_at = CASE WHEN hits.resets_at < now() THEN excluded.resets_at ELSE hits.resets_at END
+       RETURNING n`, [key, minutes]);
+    if (rows[0].n > max) throw new AppError('slow_down', 'Too many tries. Please wait a few minutes.', 429);
+  }
+  /** Server-sent events, read with fetch so the token stays in a header and out of the URL. */
+  function stream(res: Response) {
+    res.set({ 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform' }).flushHeaders();
+    return (event: object) => { if (!res.destroyed) res.write(`data: ${JSON.stringify(event)}\n\n`); };
+  }
 
   app.get('/api/health', (_req, res) => { res.json({ ok: true }); });
 
   // Contest contract: a fresh user with this profile, and a token for /mcp.
-  app.post('/api/eval/token', async (req, res) => { res.json({ token: await createUser(db, ProfileInput.parse(req.body)) }); });
+  app.post('/api/eval/token', async (req, res) => {
+    await limit(`eval:${req.ip}`, 500, 60);
+    res.json({ token: await createUser(db, ProfileInput.parse(req.body)) });
+  });
 
   app.post('/api/signup', async (req, res) => {
+    await limit(`signup:${req.ip}`, 20, 60);
     const { email, password, ...profile } = SignupInput.parse(req.body);
     res.status(201).json({ token: await createUser(db, profile, { email, password }) });
   });
   app.post('/api/login', async (req, res) => {
     const { email, password } = LoginInput.parse(req.body);
+    await limit(`login:${req.ip}:${email}`, 10, 10);
     res.json({ token: await login(db, email, password) });
   });
   app.get('/api/me', async (req, res) => { res.json(await me(req)); });
@@ -59,6 +85,38 @@ export async function createApp(db: Db) {
   app.get('/api/orders', async (req, res) => { res.json({ orders: await shop.orders(await me(req)) }); });
   app.get('/api/orders/:id', async (req, res) => { res.json(await shop.track(await me(req), req.params.id)); });
   app.post('/api/orders/:id/cancel', async (req, res) => { res.json(await shop.cancel(await me(req), req.params.id)); });
+
+  app.get('/api/chat', async (req, res) => { res.json({ messages: await genie.history((await me(req)).id) }); });
+  app.delete('/api/chat', async (req, res) => {
+    await genie.reset((await me(req)).id);
+    res.status(204).end();
+  });
+  app.post('/api/chat', async (req, res) => {
+    const user = await me(req);
+    const { message } = z.object({ message: z.string().trim().min(1).max(1000) }).parse(req.body);
+    await limit(`chat:${user.id}`, 40, 10);
+    const send = stream(res);
+    try { await genie.turn(user, message, send); } catch (e) {
+      if (!(e instanceof AppError)) console.error(e);
+      send({ type: 'error', message: e instanceof AppError ? e.message : 'Something went wrong. Please try again.' });
+    }
+    res.end();
+  });
+
+  // Pushes each status change. Stops before serverless time limits; the page reconnects until the order is finished.
+  app.get('/api/orders/:id/events', async (req, res) => {
+    const user = await me(req);
+    let order = await shop.track(user, req.params.id);
+    const send = stream(res);
+    send(order);
+    for (let i = 0; i < 25 && !res.destroyed && !['DELIVERED', 'CANCELLED'].includes(order.status); i++) {
+      await sleep(2000);
+      const next = await shop.track(user, req.params.id);
+      if (next.status !== order.status) send(next);
+      order = next;
+    }
+    res.end();
+  });
 
   // Stateless: every request carries its token, so any instance can serve it.
   app.post('/mcp', async (req, res) => {

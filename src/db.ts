@@ -30,6 +30,9 @@ CREATE TABLE IF NOT EXISTS orders (
   id uuid PRIMARY KEY, user_id uuid NOT NULL REFERENCES users ON DELETE CASCADE, restaurant_id text NOT NULL REFERENCES restaurants,
   items jsonb NOT NULL, total int NOT NULL, address text NOT NULL, eta_minutes int NOT NULL,
   placed_at timestamptz NOT NULL DEFAULT now(), cancelled_at timestamptz);
+CREATE TABLE IF NOT EXISTS chats (
+  user_id uuid PRIMARY KEY REFERENCES users ON DELETE CASCADE, messages jsonb NOT NULL, pending text, limits jsonb NOT NULL);
+CREATE TABLE IF NOT EXISTS hits (key text PRIMARY KEY, n int NOT NULL, resets_at timestamptz NOT NULL);
 CREATE INDEX IF NOT EXISTS orders_by_user ON orders (user_id, placed_at DESC);`;
 
 /** Postgres when a URL is given, otherwise an in-process Postgres (PGlite) for development and tests. */

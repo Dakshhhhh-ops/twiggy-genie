@@ -4,11 +4,19 @@ import { after, test } from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { createApp } from '../src/app.ts';
+import { isYes } from '../src/agent.ts';
 import { openDb } from '../src/db.ts';
+import type { ChatMessage, Llm, Reply, Tool } from '../src/llm.ts';
 import { blockedReason, orderStatus, parseAllergens, statedLimits, type Dish } from '../src/rules.ts';
 
 const db = await openDb();
-const http = (await createApp(db)).listen(0);
+const script: Partial<Reply>[] = []; // what the fake model says next
+const seen: { messages: ChatMessage[]; tools: Tool[] }[] = [];
+const fakeLlm: Llm = async (messages, tools) => {
+  seen.push({ messages: [...messages], tools });
+  return { content: '', ...script.shift() };
+};
+const http = (await createApp(db, fakeLlm)).listen(0);
 await new Promise((r) => http.once('listening', r));
 const base = `http://localhost:${(http.address() as AddressInfo).port}`;
 const clients: Client[] = [];
@@ -140,6 +148,14 @@ test('sign up, log in and bad input', async () => {
   assert.equal((await post('/api/eval/token', { diet: 'keto', city: 'Pune' })).status, 400);
 });
 
+const use = (name: string, args: object = {}): Partial<Reply> => ({ tool_calls: [{ id: 'c1', type: 'function', function: { name, arguments: JSON.stringify(args) } }] });
+async function say(token: string, message: string, ...replies: Partial<Reply>[]) {
+  script.splice(0, Infinity, ...replies);
+  const body = await (await post('/api/chat', { message }, token)).text();
+  const events = body.split('\n').filter((l) => l.startsWith('data: ')).map((l) => JSON.parse(l.slice(6)));
+  return { events, text: events.findLast((e) => e.type === 'message')?.text as string, cart: events.findLast((e) => e.type === 'cart')?.cart };
+}
+
 test('limits stated in chat are read by code', () => {
   const none = { allergens: [] };
   const a = statedLimits("something spicy under ₹300 that arrives in 30 minutes, no peanuts, I'm vegetarian", none);
@@ -147,4 +163,40 @@ test('limits stated in chat are read by code', () => {
   assert.deepEqual(statedLimits('make it gluten-free', a).allergens, ['peanut', 'gluten']);
   assert.equal(statedLimits('under 30 minutes please', none).budget, undefined);
   assert.deepEqual(statedLimits('I am not allergic to nuts', none).allergens, []);
+});
+
+test('only a plain yes counts as a yes', () => {
+  for (const t of ['yes', 'Yes please', 'haan kar do', 'ok place the order', 'go ahead!']) assert.ok(isYes(t), t);
+  for (const t of ['yes but make it two', 'no', 'yes?', 'okay wait', 'yesterday I had dosa', 'is it spicy']) assert.ok(!isYes(t), t);
+});
+
+test('Genie shows a preview, and only the next plain yes orders', async () => {
+  const { token, call } = await mcp({});
+  const first = await say(token, 'a dosa', use('add_to_cart', { dish_id: 'D0001' }), { content: 'Great pick. Want raita?' });
+  assert.ok(!first.events.some((e) => e.type === 'preview'), 'still asking, so nothing to confirm yet');
+  const shown = await say(token, 'no raita', use('preview_order'), { content: 'All set. Shall I order? Reply yes to confirm.' });
+  assert.match(shown.text, /^All set\.\n\n1 x Mysore Masala Dosa.*Reply yes to place this order\.$/s);
+  await say(token, 'what is in it?', { content: 'Potato masala.' });
+  await say(token, 'yes', { content: 'Yes to what?' });
+  assert.equal((await call('track_order')).error, 'not_found', 'a yes after another topic does not order');
+  await say(token, 'order it now', use('preview_order'), { content: 'Mild and crisp. 1 x Mysore Masala Dosa from Chaat Hub 1, ₹343.' });
+  assert.match((await say(token, 'yes')).text, /Order placed/);
+  assert.equal((await call('track_order')).status, 'PLACED');
+  assert.ok(seen.every((s) => !s.tools.some((t) => t.function.name === 'place_order')), 'the model is never given place_order');
+});
+
+test('Genie cannot be talked past an allergy, and asks twice above ₹2,000', async () => {
+  const { token } = await mcp({});
+  const rice = pick((d) => d.name.startsWith('Lemon Rice'));
+  const blocked = await say(token, 'lemon rice, no peanuts', use('add_to_cart', { dish_id: rice.id }), { content: 'It has peanut.' });
+  assert.deepEqual(blocked.cart.items, []);
+  await say(token, 'ten dosas', use('add_to_cart', { dish_id: 'D0001', quantity: 10 }), { content: 'Done.' });
+  assert.match((await say(token, 'yes')).text, /check once more.*₹2000/);
+  assert.match((await say(token, 'yes')).text, /Order placed/);
+});
+
+test('too many logins are slowed down', async () => {
+  const tries = [];
+  for (let i = 0; i < 11; i++) tries.push((await post('/api/login', { email: 'b@example.com', password: 'x' })).status);
+  assert.deepEqual([tries[0], tries[10]], [401, 429]);
 });
