@@ -1,0 +1,236 @@
+const $ = (id) => document.getElementById(id);
+const DIETS = { veg: 'Vegetarian', jain: 'Jain', eggetarian: 'Eggetarian', nonveg: 'Non-vegetarian' };
+const STAGES = { PLACED: 'Placed', ACCEPTED: 'Accepted', PREPARING: 'Being prepared', OUT_FOR_DELIVERY: 'Out for delivery', DELIVERED: 'Delivered' };
+const IDEAS = ['Something spicy under ₹300', 'A light lunch', 'Biryani for two', 'A dessert under ₹150'];
+
+let token = localStorage.getItem('token');
+let user = null;
+let mode = 'guest';
+let busy = false;
+let tracking = null;
+
+/** Builds elements with textContent, so text from the server or the model can never become HTML. */
+function el(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+}
+
+async function api(path, { method = 'GET', body, signal } = {}) {
+  const res = await fetch(path, {
+    method, signal, body: body && JSON.stringify(body),
+    headers: { ...(body && { 'content-type': 'application/json' }), ...(token && { authorization: `Bearer ${token}` }) },
+  });
+  if (res.ok) return res;
+  const error = await res.json().catch(() => ({}));
+  if (res.status === 401 && user) logout();
+  throw new Error(error.message ?? 'Twiggy could not be reached. Please try again.');
+}
+const json = async (...args) => (await api(...args)).json();
+
+async function* events(res) {
+  let buffer = '';
+  for await (const text of res.body.pipeThrough(new TextDecoderStream())) {
+    const parts = (buffer + text).split('\n\n');
+    buffer = parts.pop();
+    for (const p of parts) yield JSON.parse(p.slice(6));
+  }
+}
+
+// Account and profile
+
+function setMode(next) {
+  mode = next;
+  const login = mode === 'login', needsLogin = login || mode === 'signup';
+  document.querySelectorAll('[data-mode]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.mode === mode));
+  document.querySelector('.tabs').hidden = mode === 'edit';
+  $('credentials').hidden = $('credentials').disabled = !needsLogin;
+  $('account').password.autocomplete = login ? 'current-password' : 'new-password';
+  $('profile').hidden = $('profile').disabled = login;
+  $('close-profile').hidden = mode !== 'edit';
+  $('submit').textContent = { guest: 'Start ordering', signup: 'Create account', login: 'Log in', edit: 'Save profile' }[mode];
+  $('form-error').textContent = '';
+}
+document.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', () => setMode(b.dataset.mode)));
+
+$('account').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const data = new FormData(e.target);
+  const login = { email: data.get('email'), password: data.get('password') };
+  const profile = {
+    city: data.get('city'), diet: data.get('diet'), allergens: data.getAll('allergens'),
+    budget: Number(data.get('budget')) || null, address: data.get('address')?.trim() || undefined,
+  };
+  $('submit').disabled = true;
+  try {
+    if (mode === 'edit') await api('/api/me', { method: 'PUT', body: profile });
+    else {
+      const [path, body] = { guest: ['/api/eval/token', profile], signup: ['/api/signup', { ...login, ...profile }], login: ['/api/login', login] }[mode];
+      token = (await json(path, { method: 'POST', body })).token;
+      localStorage.setItem('token', token);
+    }
+    await openShop();
+  } catch (err) { $('form-error').textContent = err.message; }
+  $('submit').disabled = false;
+});
+
+$('who').addEventListener('click', () => {
+  const f = $('account');
+  f.city.value = user.city;
+  f.diet.value = user.diet;
+  f.budget.value = user.budget ?? '';
+  f.address.value = user.address.startsWith('City centre, ') ? '' : user.address;
+  f.querySelectorAll('[name=allergens]').forEach((c) => { c.checked = user.allergens.includes(c.value); });
+  setMode('edit');
+  $('shop').hidden = true;
+  $('welcome').hidden = false;
+});
+$('account').city.addEventListener('change', () => { $('account').address.value = ''; });
+$('close-profile').addEventListener('click', () => { $('welcome').hidden = true; $('shop').hidden = false; });
+
+function logout() {
+  tracking?.abort();
+  localStorage.removeItem('token');
+  token = user = null;
+  $('log').replaceChildren();
+  $('account').reset();
+  setMode('guest');
+  $('shop').hidden = true;
+  $('welcome').hidden = false;
+}
+$('logout').addEventListener('click', logout);
+
+async function openShop() {
+  user = await json('/api/me');
+  const [chat, cart, { orders }] = await Promise.all([json('/api/chat'), json('/api/cart'), json('/api/orders')]);
+  $('who').textContent = `${DIETS[user.diet]}, ${user.city}${user.allergens.length ? `, no ${user.allergens.join(', ').replace('_', ' ')}` : ''}`;
+  $('welcome').hidden = true;
+  $('shop').hidden = false;
+  $('log').replaceChildren();
+  chat.messages.forEach((m) => bubble(m.role, m.content));
+  if (!chat.messages.length) greet();
+  showCart(cart);
+  $('tracker').replaceChildren();
+  if (orders[0] && !['DELIVERED', 'CANCELLED'].includes(orders[0].status)) track(orders[0]);
+  $('message').focus();
+}
+
+// Chat
+
+function bubble(role, text) {
+  const node = el('div', { className: `msg ${role}`, textContent: text });
+  $('log').append(node);
+  $('log').scrollTop = $('log').scrollHeight;
+  return node;
+}
+function greet() {
+  bubble('assistant', 'What do you feel like eating? You can mention a dish, a budget, how soon you want it, or anything to avoid.');
+  $('ideas').replaceChildren(...IDEAS.map((text) => el('button', { type: 'button', textContent: text, onclick: () => send(text) })));
+}
+
+async function send(text) {
+  if (busy || !text.trim()) return;
+  busy = true;
+  $('ideas').replaceChildren();
+  document.querySelectorAll('.confirm').forEach((c) => c.remove());
+  bubble('user', text);
+  const steps = el('ol');
+  const label = el('summary', { textContent: 'Thinking' });
+  const trace = el('details', { className: 'trace' }, label, steps);
+  $('log').append(trace);
+  let reply = null, preview = null;
+  const down = () => { $('log').scrollTop = $('log').scrollHeight; };
+  try {
+    for await (const e of events(await api('/api/chat', { method: 'POST', body: { message: text } }))) {
+      if (e.type === 'text') { reply ??= bubble('assistant', ''); reply.textContent += e.delta; }
+      if (e.type === 'tool') {
+        reply?.remove(); reply = null; // Text before a tool call was only a working note.
+        steps.append(el('li', {}, el('code', { textContent: `${e.name}(${JSON.stringify(e.args)})` })));
+        label.textContent = `Using ${e.name.replaceAll('_', ' ')}`;
+      }
+      if (e.type === 'tool_result') steps.lastChild.append(el('div', { textContent: e.summary, className: e.ok ? '' : 'bad' }));
+      if (e.type === 'message') { reply ??= bubble('assistant', ''); reply.textContent = e.text; }
+      if (e.type === 'error') { reply?.remove(); reply = bubble('error', e.message); }
+      if (e.type === 'preview') preview = e;
+      if (e.type === 'order') track(e.order);
+      if (e.type === 'cart') showCart(e.cart);
+      down();
+    }
+  } catch (err) { bubble('error', err.message); }
+  const n = steps.children.length;
+  if (n) label.textContent = `${n} tool call${n > 1 ? 's' : ''}`;
+  else trace.remove();
+  if (preview) {
+    $('log').append(el('div', { className: 'confirm' },
+      el('button', { className: 'primary', textContent: `Yes, order for ₹${preview.total}`, onclick: () => send('yes') }),
+      el('button', { textContent: 'Not yet', onclick: (e) => { e.target.parentNode.remove(); $('message').focus(); } })));
+  }
+  down();
+  busy = false;
+}
+$('composer').addEventListener('submit', (e) => {
+  e.preventDefault();
+  if (busy) return;
+  send($('message').value);
+  $('message').value = '';
+});
+$('new-chat').addEventListener('click', async () => {
+  if (busy) return;
+  await api('/api/chat', { method: 'DELETE' });
+  $('log').replaceChildren();
+  greet();
+});
+
+// Cart
+
+function showCart(cart) {
+  if (!cart.items.length) return $('cart').replaceChildren(el('h2', { textContent: 'Your cart is empty' }), el('p', { textContent: 'Dishes Genie picks will show up here.' }));
+  const change = async (item, quantity) => {
+    if (busy) return;
+    try { showCart(await json('/api/cart/items', { method: 'POST', body: { dish_id: item.dish_id, quantity, mode: 'set' } })); } catch (err) { bubble('error', err.message); }
+  };
+  $('cart').replaceChildren(
+    el('h2', { textContent: cart.restaurant_name }),
+    el('p', { textContent: `Arrives in about ${cart.eta_minutes} minutes` }),
+    ...cart.items.map((i) => el('div', { className: 'line' },
+      el('b', { textContent: i.name }), el('span', { className: 'price', textContent: `₹${i.line_total}` }),
+      el('div', { className: 'qty' },
+        el('button', { textContent: '−', ariaLabel: `One less ${i.name}`, onclick: () => change(i, i.quantity - 1) }),
+        el('span', { textContent: i.quantity }),
+        el('button', { textContent: '+', ariaLabel: `One more ${i.name}`, onclick: () => change(i, i.quantity + 1) })))),
+    el('div', { className: 'total' }, el('span', { textContent: 'Total' }), el('span', { textContent: `₹${cart.total}` })),
+    el('button', { className: 'primary', textContent: 'Review order', onclick: () => send('Show me the order preview') }));
+}
+
+// Live tracking
+
+async function track(order) {
+  tracking?.abort();
+  const mine = tracking = new AbortController();
+  showOrder(order);
+  let last = order.status;
+  while (!mine.signal.aborted && !['DELIVERED', 'CANCELLED'].includes(last)) {
+    try {
+      for await (const o of events(await api(`/api/orders/${order.order_id}/events`, { signal: mine.signal }))) {
+        if (o.status !== last) bubble('assistant', o.status === 'CANCELLED' ? 'Your order was cancelled.' : `Order update: ${STAGES[o.status].toLowerCase()}.`);
+        last = o.status;
+        showOrder(o);
+      }
+    } catch { if (!mine.signal.aborted) await new Promise((r) => setTimeout(r, 4000)); }
+  }
+}
+function showOrder(o) {
+  const keys = Object.keys(STAGES), at = keys.indexOf(o.status);
+  $('tracker').replaceChildren(
+    el('h2', { textContent: o.status === 'CANCELLED' ? 'Order cancelled' : `Order from ${o.restaurant_name}` }),
+    el('p', { textContent: `₹${o.total}, to ${o.address}` }),
+    ...(at < 0 ? [] : [el('ol', {}, ...keys.map((k, i) => el('li', { textContent: STAGES[k], className: i < at ? 'done' : i === at ? 'done now' : '' })))]),
+    ...(at === 0 || at === 1 ? [el('button', {
+      textContent: 'Cancel order',
+      onclick: async () => { try { showOrder(await json(`/api/orders/${o.order_id}/cancel`, { method: 'POST' })); } catch (err) { bubble('error', err.message); } },
+    })] : []));
+}
+
+setMode('guest');
+if (token) openShop().catch(logout);
+else $('welcome').hidden = false;

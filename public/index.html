@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Twiggy Genie</title>
+  <meta name="description" content="Order food by saying what you want. Your diet and allergies are always respected.">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%230b6b4f'/><path d='M7 15h18a9 9 0 0 1-18 0z' fill='%23ffd23f'/></svg>">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Familjen+Grotesk:wght@400;500;600;700&display=swap">
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <main id="welcome" hidden>
+    <h1>Say what you feel like eating.</h1>
+    <p class="lead">Genie finds it, checks it against your diet and allergies, and orders only when you say yes.</p>
+    <form id="account">
+      <div class="tabs">
+        <button type="button" data-mode="guest" aria-pressed="true">Try as guest</button>
+        <button type="button" data-mode="signup" aria-pressed="false">Sign up</button>
+        <button type="button" data-mode="login" aria-pressed="false">Log in</button>
+      </div>
+      <fieldset id="credentials" hidden disabled>
+        <label>Email <input name="email" type="email" autocomplete="email" required></label>
+        <label>Password <input name="password" type="password" minlength="8" autocomplete="current-password" required></label>
+      </fieldset>
+      <fieldset id="profile">
+        <div class="pair">
+          <label>City
+            <select name="city">
+              <option>Bengaluru</option><option>Chennai</option><option>Delhi</option><option>Hyderabad</option><option>Mumbai</option><option>Pune</option>
+            </select>
+          </label>
+          <label>Diet
+            <select name="diet">
+              <option value="veg">Vegetarian</option><option value="jain">Jain</option><option value="eggetarian">Eggetarian</option><option value="nonveg">Non-vegetarian</option>
+            </select>
+          </label>
+        </div>
+        <div class="allergens" role="group" aria-labelledby="allergens-label">
+          <span id="allergens-label">Allergies</span>
+          <label><input type="checkbox" name="allergens" value="peanut"> Peanut</label>
+          <label><input type="checkbox" name="allergens" value="tree_nut"> Tree nut</label>
+          <label><input type="checkbox" name="allergens" value="dairy"> Dairy</label>
+          <label><input type="checkbox" name="allergens" value="gluten"> Gluten</label>
+          <label><input type="checkbox" name="allergens" value="soy"> Soy</label>
+          <label><input type="checkbox" name="allergens" value="egg"> Egg</label>
+          <label><input type="checkbox" name="allergens" value="shellfish"> Shellfish</label>
+        </div>
+        <div class="pair">
+          <label>Address <input name="address" autocomplete="street-address" minlength="3" maxlength="300" placeholder="Optional"></label>
+          <label>Usual budget (₹) <input name="budget" type="number" min="1" step="1" inputmode="numeric" placeholder="Optional"></label>
+        </div>
+      </fieldset>
+      <p id="form-error" role="alert"></p>
+      <div class="actions">
+        <button class="primary" id="submit">Start ordering</button>
+        <button type="button" id="close-profile" hidden>Close</button>
+      </div>
+    </form>
+  </main>
+
+  <div id="shop" hidden>
+    <header>
+      <strong>Twiggy Genie</strong>
+      <button id="who" title="Edit your food profile"></button>
+      <button id="new-chat">New chat</button>
+      <button id="logout">Log out</button>
+    </header>
+    <section id="chat" aria-label="Chat with Genie">
+      <div id="log" role="log" aria-live="polite" tabindex="0"></div>
+      <div id="ideas"></div>
+      <form id="composer">
+        <input id="message" aria-label="Message" maxlength="1000" autocomplete="off" placeholder="Something spicy under ₹300, no peanuts">
+        <button class="primary">Send</button>
+      </form>
+    </section>
+    <aside>
+      <section id="cart" aria-label="Your cart" aria-live="polite"></section>
+      <section id="tracker" aria-label="Your order" aria-live="polite"></section>
+    </aside>
+  </div>
+</body>
+</html>
