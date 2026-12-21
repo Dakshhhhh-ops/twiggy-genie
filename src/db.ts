@@ -40,6 +40,7 @@ export async function openDb(url?: string): Promise<Db> {
   let db: Db;
   if (url) {
     const pool = new pg.Pool({ connectionString: url, max: 5 });
+    pool.on('error', (e) => console.warn(`Idle database connection lost: ${e.message}`)); // the pool reconnects by itself
     db = {
       query: (t, p) => pool.query(t, p),
       async tx(fn) {
@@ -55,7 +56,8 @@ export async function openDb(url?: string): Promise<Db> {
         } finally { c.release(); }
       },
     };
-    for (const stmt of SCHEMA.split(';')) if (stmt.trim()) await db.query(stmt);
+    // One round trip, and a lock so that instances starting together do not create the same table twice.
+    await db.query(`BEGIN; SELECT pg_advisory_xact_lock(2026); ${SCHEMA} COMMIT;`);
   } else {
     const { PGlite } = await import('@electric-sql/pglite');
     const lite = new PGlite();

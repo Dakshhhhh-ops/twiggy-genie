@@ -26,8 +26,9 @@ async function reply(run: () => unknown) {
     const data = (await run()) as Record<string, unknown>;
     return { structuredContent: data, content: [{ type: 'text' as const, text: JSON.stringify(data) }] };
   } catch (e) {
-    if (!(e instanceof AppError)) throw e;
-    return { isError: true, content: [{ type: 'text' as const, text: JSON.stringify({ error: e.code, message: e.message }) }] };
+    if (!(e instanceof AppError)) console.error(e); // the details stay in our log
+    const { code, message } = e instanceof AppError ? e : { code: 'internal', message: 'Something went wrong. Nothing was ordered.' };
+    return { isError: true, content: [{ type: 'text' as const, text: JSON.stringify({ error: code, message }) }] };
   }
 }
 

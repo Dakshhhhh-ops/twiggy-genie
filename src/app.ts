@@ -120,7 +120,13 @@ export async function createApp(db: Db, llm: Llm = createLlm()) {
 
   // Stateless: every request carries its token, so any instance can serve it.
   app.post('/mcp', async (req, res) => {
-    const server = buildMcpServer(shop, await me(req));
+    const user = await me(req);
+    await limit(`mcp:${user.id}`, 300, 1);
+    // Replies are always plain JSON, so simple clients that do not also accept event streams are welcome too.
+    const at = req.rawHeaders.findIndex((h, i) => i % 2 === 0 && h.toLowerCase() === 'accept');
+    req.rawHeaders.splice(at < 0 ? req.rawHeaders.length : at, 2, 'Accept', 'application/json, text/event-stream');
+    req.headers.accept = 'application/json, text/event-stream';
+    const server = buildMcpServer(shop, user);
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     res.on('close', () => { void server.close(); });
     await server.connect(transport);
@@ -135,6 +141,7 @@ export async function createApp(db: Db, llm: Llm = createLlm()) {
       return void res.status(err.status).json({ error: err.code, message: err.message });
     }
     if (err instanceof z.ZodError) return void res.status(400).json({ error: 'bad_request', message: z.prettifyError(err) });
+    if (['22021', '22P05'].includes(err?.code)) return void res.status(400).json({ error: 'bad_request', message: 'The text contains a character that cannot be stored.' });
     if (err?.status >= 400 && err.status < 500) return void res.status(err.status).json({ error: 'bad_request', message: 'The request body could not be read.' });
     console.error(err);
     res.status(500).json({ error: 'internal', message: 'Something went wrong.' });

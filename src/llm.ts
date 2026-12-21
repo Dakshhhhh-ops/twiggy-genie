@@ -21,7 +21,7 @@ export function createLlm(env: NodeJS.ProcessEnv = process.env): Llm {
       try {
         const res = await fetch(`${base}/chat/completions`, {
           method: 'POST',
-          signal: AbortSignal.timeout(45_000),
+          signal: AbortSignal.timeout(20_000),
           headers: { 'content-type': 'application/json', authorization: `Bearer ${env.GROQ_API_KEY ?? ''}` },
           body: JSON.stringify({
             model, messages, tools, temperature: 0.2, stream: true, stream_options: { include_usage: true },

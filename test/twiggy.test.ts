@@ -381,6 +381,21 @@ test('profiles from other scripts are understood, and unclear ones refused', asy
   for (const p of [{ diet: 'keto' }, { diet: 'vegan' }, { allergens: ['sesame'] }, { city: 'Paris' }, { budget: 'lots' }, { budget: 1e12 }]) assert.equal(await profile(p), 400, JSON.stringify(p));
 });
 
+test('a plain HTTP client can use /mcp, and database errors stay private', async () => {
+  const { token } = await mcp({});
+  const rpc = async (name: string, args: object) => (await post('/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }, token)).json() as any;
+  assert.ok((await rpc('view_cart', {})).result.structuredContent);
+  assert.match(JSON.stringify(await rpc('place_order', { confirmation_id: '\u0000' })), /Something went wrong/);
+  assert.equal((await post('/api/signup', { email: 'nul@example.com', password: 'long enough 1', diet: 'veg', allergens: [], city: 'Pune', address: 'Flat 1\0 road' })).status, 400);
+});
+
+test('a broken tool call is not kept in the chat', async () => {
+  const { token } = await mcp({});
+  const r = await say(token, 'a dosa', { tool_calls: [{ id: 'x', type: 'function', function: { name: 'add_to_cart', arguments: '{broken' } }] }, { content: 'Sorry, which one?' });
+  assert.equal(r.text, 'Sorry, which one?');
+  assert.ok(seen.at(-1)!.messages.every((m: any) => (m.tool_calls ?? []).every((c: any) => JSON.parse(c.function.arguments))));
+});
+
 test('too many logins are slowed down', async () => {
   const tries = [];
   for (let i = 0; i < 11; i++) tries.push((await post('/api/login', { email: 'b@example.com', password: 'x' })).status);
