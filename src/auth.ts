@@ -16,7 +16,7 @@ export interface User {
   limits?: Limits; // stated in the current chat, on top of the profile
 }
 /** What the person allowed when connecting an assistant. Null means no limit beyond the profile's. */
-export interface AssistantLimits { max_order: number | null; restaurants: string[] | null; expires_at: string }
+export interface AssistantLimits { max_day: number | null; restaurants: string[] | null; expires_at: string }
 const COLS = 'id, email, address, city, lat, lng, diet, allergens, budget';
 
 // Profiles also come from other people's scripts, so common spellings are accepted. Anything unclear is still an error.
@@ -46,7 +46,7 @@ export const ProfileInput = z.object({
 export const SignupInput = ProfileInput.extend({ email: z.email().toLowerCase(), password: z.string().min(8).max(200) });
 export const AssistantInput = z.object({
   name: z.string().trim().min(1).max(40),
-  max_order: z.number().int().positive().max(100_000).nullish(),
+  max_day: z.number().int().positive().max(100_000).nullish(),
   until: z.iso.datetime().nullish().refine((t) => !t || new Date(t) > new Date(), 'The end date must be in the future.'),
   restaurants: z.array(z.string().trim().toUpperCase().regex(/^R\d{3}$/)).min(1).max(20).nullish(),
 });
@@ -89,9 +89,9 @@ export async function login(db: Db, email: string, password: string): Promise<st
 /** Only the token's hash is stored, so a leaked database does not leak usable tokens. An assistant may be given an earlier end. */
 async function issueToken(db: Db, userId: string, scope: Scope, a?: z.output<typeof AssistantInput>): Promise<string> {
   const token = randomBytes(32).toString('base64url');
-  await db.query(`INSERT INTO tokens (hash, user_id, expires_at, scope, name, max_order, restaurants)
+  await db.query(`INSERT INTO tokens (hash, user_id, expires_at, scope, name, max_day, restaurants)
      VALUES ($1, $2, LEAST(now() + interval '60 days', $5::timestamptz), $3, $4, $6, $7::text::jsonb)`,
-    [sha(token), userId, scope, a?.name ?? null, a?.until ?? null, a?.max_order ?? null, a?.restaurants ? JSON.stringify([...new Set(a.restaurants)]) : null]);
+    [sha(token), userId, scope, a?.name ?? null, a?.until ?? null, a?.max_day ?? null, a?.restaurants ? JSON.stringify([...new Set(a.restaurants)]) : null]);
   return token;
 }
 
@@ -100,7 +100,7 @@ export const connectAssistant = (db: Db, userId: string, assistant: z.output<typ
 export async function assistants(db: Db, userId: string) {
   const [setting, list] = await Promise.all([
     db.query('SELECT ask_first FROM users WHERE id=$1', [userId]),
-    db.query(`SELECT token_id AS id, name, created_at, max_order, restaurants, expires_at FROM tokens WHERE user_id=$1 AND scope='assistant' AND expires_at > now() ORDER BY created_at`, [userId]),
+    db.query(`SELECT token_id AS id, name, created_at, max_day, restaurants, expires_at FROM tokens WHERE user_id=$1 AND scope='assistant' AND expires_at > now() ORDER BY created_at`, [userId]),
   ]);
   return { ask_first: setting.rows[0].ask_first as boolean, assistants: list.rows };
 }
@@ -114,7 +114,7 @@ export async function revokeAssistant(db: Db, userId: string, tokenId: string) {
 export async function userFromHeader(db: Db, header: string | undefined): Promise<User> {
   const token = /^Bearer (\S+)$/i.exec(header ?? '')?.[1];
   const { rows } = token
-    ? await db.query(`SELECT ${COLS}, json_build_object('id', token_id, 'scope', scope, 'name', name, 'max_order', max_order, 'restaurants', restaurants, 'expires_at', expires_at) AS token
+    ? await db.query(`SELECT ${COLS}, json_build_object('id', token_id, 'scope', scope, 'name', name, 'max_day', max_day, 'restaurants', restaurants, 'expires_at', expires_at) AS token
        FROM tokens JOIN users ON users.id = user_id WHERE hash=$1 AND expires_at > now()`, [sha(token)])
     : { rows: [] };
   if (!rows[0]) throw new AppError('unauthorized', 'Send a valid token as "Authorization: Bearer <token>".', 401);

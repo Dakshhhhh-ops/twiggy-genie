@@ -1,16 +1,22 @@
 // An outside assistant can preview an order, but only a tap on our own page can place it.
 import type { AssistantLimits, User } from './auth.ts';
-import type { Commerce } from './commerce.ts';
+import { UUID, type Commerce } from './commerce.ts';
 import type { Db, Queryable } from './db.ts';
 import { AppError } from './rules.ts';
 
 const MAX_REQUESTS = 10; // in 10 minutes, so an assistant cannot wear the user down with requests
 
-/** The limits the person set when connecting this assistant. Checked before a request is made and again at Approve. */
-function assertWithin(t: AssistantLimits & { name: string | null }, order: { total: number; restaurant_id: string | null; restaurant_name: string | null }) {
+/** What this assistant's orders came to in the last 24 hours, cancelled ones left out. */
+const spentToday = async (q: Queryable, tokenId: string) => (await q.query(
+  `SELECT coalesce(sum(total), 0)::int AS n FROM orders WHERE token_id=$1 AND cancelled_at IS NULL AND placed_at > now() - interval '1 day'`, [tokenId])).rows[0].n as number;
+
+/** The limits the person set when connecting this assistant. Checked before a request is made and again at Approve.
+ * The amount is for a day, not for one order, so many small orders cannot add up past it. */
+async function assertWithin(q: Queryable, tokenId: string, t: AssistantLimits & { name: string | null }, order: { total: number; restaurant_id: string | null; restaurant_name: string | null }) {
   if (new Date(t.expires_at) <= new Date()) throw new AppError('assistant_expired', `The user's permission for ${t.name} has ended. Nothing was ordered.`, 403);
-  if (t.max_order !== null && order.total > t.max_order)
-    throw new AppError('over_assistant_limit', `The total of ₹${order.total} is above the ₹${t.max_order} the user allows ${t.name} for one order. Nothing was ordered.`, 403);
+  const spent = t.max_day === null ? 0 : await spentToday(q, tokenId);
+  if (t.max_day !== null && spent + order.total > t.max_day)
+    throw new AppError('over_assistant_limit', `₹${order.total} more would bring ${t.name} to ₹${spent + order.total} in 24 hours, above the ₹${t.max_day} a day the user allows. Nothing was ordered.`, 403);
   if (t.restaurants && !t.restaurants.includes(order.restaurant_id!))
     throw new AppError('restaurant_not_allowed', `The user lets ${t.name} order only from restaurants they chose, and ${order.restaurant_name} is not one of them. Nothing was ordered.`, 403);
 }
@@ -20,13 +26,14 @@ export function createApprovals(db: Db, shop: Commerce) {
   const lock = async (q: Queryable, user: User) =>
     (await q.query('SELECT ask_first FROM users WHERE id=$1 FOR UPDATE', [user.id])).rows[0].ask_first as boolean;
 
-  /** One request by its id, or the newest. `open` is false once its confirmation is used or expired. */
-  const find = async (q: Queryable, user: User, id?: string) => (await q.query(
-    `SELECT a.id, a.status, a.reason, a.preview, a.order_id, a.confirmation_id, a.created_at, t.name AS assistant, c.step, c.expires_at,
-       t.max_order, t.restaurants, t.expires_at AS token_expires_at, t.expires_at > now() AS token_live,
+  /** One request by its id, or the newest. `open` is false once its confirmation is used or expired.
+   * Something that is not an id finds nothing here, and the shop then refuses it with a clear error. */
+  const find = async (q: Queryable, user: User, id?: string) => (id !== undefined && !UUID.test(id) ? undefined : (await q.query(
+    `SELECT a.id, a.status, a.reason, a.preview, a.order_id, a.confirmation_id, a.created_at, a.token_id, t.name AS assistant, c.step, c.expires_at,
+       t.max_day, t.restaurants, t.expires_at AS token_expires_at, t.expires_at > now() AS token_live,
        a.status='WAITING' AND NOT c.used AND c.expires_at > now() AS open, extract(epoch FROM c.expires_at - now())::int AS seconds_left
      FROM approvals a JOIN confirmations c ON c.id = a.confirmation_id JOIN tokens t ON t.token_id = a.token_id
-     WHERE a.user_id=$1 AND ($2::text IS NULL OR a.id::text=$2) ORDER BY a.created_at DESC LIMIT 1`, [user.id, id ?? null])).rows[0];
+     WHERE a.user_id=$1 AND ($2::text IS NULL OR a.id::text=$2) ORDER BY a.created_at DESC LIMIT 1`, [user.id, id ?? null])).rows[0]);
 
   /** Ends waiting requests and spends their confirmation ids, so nothing can order with them later. */
   const close = (q: Queryable, user: User, status: 'DECLINED' | 'FAILED', reason: string, id?: string) => q.query(
@@ -60,8 +67,10 @@ export function createApprovals(db: Db, shop: Commerce) {
       const known = await find(q, user, id); // before the setting: a request that waits or was declined stays so
       if (known) return answer(q, user, known, page);
       const preview = await shop.checkConfirmation(q, user, id);
-      assertWithin(user.token!, preview); // before a person is even asked, and also when they turned asking off
-      if (!askFirst) return shop.placeIn(q, user, id);
+      await assertWithin(q, user.token!.id, user.token!, preview); // before a person is even asked, and also when they turned asking off
+      // "Don't ask me first" covers plain orders only. An order that must be asked about twice always waits for the person,
+      // so an assistant never answers the second question itself.
+      if (!askFirst && !preview.will_ask_twice_because.length) return shop.placeIn(q, user, id);
 
       const { rows } = await q.query(`SELECT count(*)::int AS n FROM approvals WHERE user_id=$1 AND created_at > now() - interval '10 minutes'`, [user.id]);
       if (rows[0].n >= MAX_REQUESTS) throw new AppError('slow_down', 'Too many approval requests. Nothing was ordered. Wait a few minutes.', 429);
@@ -71,6 +80,14 @@ export function createApprovals(db: Db, shop: Commerce) {
         [id, user.id, user.token!.id, JSON.stringify(preview)]);
       return answer(q, user, await find(q, user, id), page);
     }),
+    /** An assistant may cancel only an order it placed itself. Orders the person made stay theirs to cancel. */
+    cancel: async (user: User, orderId: string) => {
+      const order = await shop.track(user, orderId);
+      const { rows } = await db.query('SELECT token_id FROM orders WHERE id=$1', [order.order_id]);
+      if (rows[0].token_id !== user.token!.id)
+        throw new AppError('not_your_order', `${user.token!.name} did not place this order, so it cannot cancel it. The user can cancel it by asking Genie on Twiggy.`, 403);
+      return shop.cancel(user, orderId);
+    },
     /** Takes an order id or the confirmation id. Without one, a request newer than the last order is the answer. */
     track: async (user: User, id?: string) => {
       const a = await find(db, user, id);
@@ -84,7 +101,7 @@ export function createApprovals(db: Db, shop: Commerce) {
     const a = await find(q, user);
     return a?.open && a.token_live ? {
       ...a.preview, id: a.id as string, assistant: a.assistant as string, step: a.step as number, seconds_left: a.seconds_left as number,
-      limits: { max_order: a.max_order as number | null, restaurants: a.restaurants as string[] | null, expires_at: new Date(a.token_expires_at).toISOString() },
+      limits: { max_day: a.max_day as number | null, restaurants: a.restaurants as string[] | null, expires_at: new Date(a.token_expires_at).toISOString() },
     } : null;
   }
 
@@ -97,8 +114,8 @@ export function createApprovals(db: Db, shop: Commerce) {
         if (a.status === 'APPROVED') return { waiting: null, order: await shop.track(user, a.order_id, q) };
         assertOpen(a);
         if (a.step !== step) return { waiting: await waiting(user, q), order: null };
-        assertWithin({ name: a.assistant, max_order: a.max_order, restaurants: a.restaurants, expires_at: a.token_expires_at }, a.preview);
-        const result = await shop.placeIn(q, user, a.confirmation_id); // every rule is checked again here
+        await assertWithin(q, a.token_id, { name: a.assistant, max_day: a.max_day, restaurants: a.restaurants, expires_at: a.token_expires_at }, a.preview);
+        const result = await shop.placeIn(q, user, a.confirmation_id, a.token_id); // every rule is checked again here
         if (result.status === 'NEEDS_SECOND_CONFIRMATION') {
           await q.query('UPDATE approvals SET confirmation_id=$2 WHERE id=$1', [a.id, result.confirmation_id]);
           return { waiting: await waiting(user, q), order: null };

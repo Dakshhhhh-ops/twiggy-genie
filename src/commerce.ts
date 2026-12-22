@@ -15,6 +15,7 @@ const CONFIRMATION_MINUTES = 10;
 const FILLER = new Set('a an the some any for with without no free food dish dishes meal lunch dinner breakfast snack light something jain vegetarian vegan eggless spicy not non less'.split(' '));
 const BUDGET_WORDS = /^(?:\d+k?|under|below|within|less|than|more|upto|up|to|at|most|max|maximum|budget|rs|cheaper)$/;
 const CANCELLABLE = ['PLACED', 'ACCEPTED'];
+export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i; // checked before Postgres sees it, so a bad id is a clear error
 const DIET_NAMES: Record<Diet, string> = { veg: 'vegetarian', jain: 'Jain', eggetarian: 'eggetarian', nonveg: 'non-vegetarian' };
 const words = (list: string[]) => list.join(', ').replaceAll('_', ' ');
 
@@ -232,7 +233,7 @@ export async function createCommerce(db: Db) {
 
   /** The rules a confirmation id must pass. The caller holds the user's lock, so it cannot be spent twice. */
   async function confirmed(q: Queryable, user: User, confirmationId: string) {
-    if (!/^[0-9a-f-]{36}$/i.test(confirmationId)) fail('invalid_confirmation', 'This confirmation id is unknown, used or expired. Call preview_order and ask the user again.', 409);
+    if (!UUID.test(confirmationId)) fail('invalid_confirmation', 'This confirmation id is unknown, used or expired. Call preview_order and ask the user again.', 409);
     const { rows } = await q.query(
       'SELECT snapshot, step, table_code FROM confirmations WHERE id::text=$1 AND user_id=$2 AND NOT used AND expires_at > now()', [confirmationId, user.id]);
     if (!rows[0]) fail('invalid_confirmation', 'This confirmation id is unknown, used or expired. Call preview_order and ask the user again.', 409);
@@ -252,7 +253,8 @@ export async function createCommerce(db: Db) {
   const place = (caller: User, confirmationId: string) => db.tx((q) => placeIn(q, caller, confirmationId));
 
   /** Places the order inside the caller's transaction. */
-  async function placeIn(q: Queryable, caller: User, confirmationId: string) {
+  /** `byAssistant` is the assistant token behind the order, when there is one. */
+  async function placeIn(q: Queryable, caller: User, confirmationId: string, byAssistant = caller.token?.scope === 'assistant' ? caller.token.id : null) {
     const user = await lockUser(q, caller);
     const { cart: c, snapshot, step, code } = await confirmed(q, user, confirmationId);
     await q.query('UPDATE confirmations SET used=true WHERE id=$1', [confirmationId]);
@@ -262,8 +264,8 @@ export async function createCommerce(db: Db) {
       return { status: 'NEEDS_SECOND_CONFIRMATION' as const, reasons, total: c.total, ...(await newConfirmation(q, user.id, snapshot, 2, code)) };
 
     const order = (await q.query(
-      `INSERT INTO orders (id, user_id, restaurant_id, items, total, address, eta_minutes) VALUES ($1,$2,$3,$4::text::jsonb,$5,$6,$7) RETURNING *`,
-      [randomUUID(), user.id, c.restaurant_id, JSON.stringify(c.items), c.total, user.address, c.eta_minutes])).rows[0];
+      `INSERT INTO orders (id, user_id, restaurant_id, items, total, address, eta_minutes, token_id) VALUES ($1,$2,$3,$4::text::jsonb,$5,$6,$7,$8) RETURNING *`,
+      [randomUUID(), user.id, c.restaurant_id, JSON.stringify(c.items), c.total, user.address, c.eta_minutes, byAssistant])).rows[0];
     if (code) await tables.close(code, order.id, q);
     else await q.query('DELETE FROM cart_items WHERE user_id=$1', [user.id]);
     await q.query('UPDATE confirmations SET used=true WHERE user_id=$1', [user.id]); // an older preview must not order again
@@ -278,6 +280,7 @@ export async function createCommerce(db: Db) {
   });
 
   async function track(user: User, orderId?: string, q: Queryable = db) {
+    if (orderId !== undefined && !UUID.test(orderId)) fail('not_found', 'That is not an order id. Call track_order without one for the latest order.', 404);
     const { rows } = await q.query('SELECT * FROM orders WHERE user_id=$1 AND ($2::text IS NULL OR id::text=$2) ORDER BY placed_at DESC LIMIT 1', [user.id, orderId ?? null]);
     return rows[0] ? orderView(rows[0]) : fail('not_found', orderId ? `No order ${orderId}.` : 'No orders yet.', 404);
   }
@@ -296,6 +299,7 @@ export async function createCommerce(db: Db) {
     return db.tx(async (q) => {
       const user = await lockUser(q, caller);
       const order = await track(user, orderId, q);
+      if (order.status === 'CANCELLED') fail('already_cancelled', 'This order is already cancelled.', 409);
       if (!CANCELLABLE.includes(order.status)) fail('too_late', `The order is ${order.status} and can no longer be cancelled.`, 409);
       await q.query('UPDATE orders SET cancelled_at=now() WHERE id=$1', [order.order_id]);
       return { ...order, status: 'CANCELLED' as const };

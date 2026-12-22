@@ -63,7 +63,7 @@ Use the token as `Authorization: Bearer <token>` on `/mcp` (Streamable HTTP). To
 
 - A dish with the user's allergen, or outside their diet, cannot enter the cart. It is checked again at preview and at order time.
 - `place_order` needs a confirmation id that is unused, under 10 minutes old, and made for this user and this exact cart.
-- Above ₹2,000, or above the user's budget, the first yes only returns a second confirmation id. Nothing is ordered until that one is used. A group order asks twice above ₹2,000; its bill limit is a hard limit instead.
+- Above ₹2,000, or above the user's budget, the first yes only returns a second confirmation id. Nothing is ordered until that one is used. A group order asks twice above ₹2,000; its bill limit is a hard limit instead. The second question always goes to a person: an order from a connected assistant that needs it waits for approval on the page, even when "ask me first" is turned off.
 - Restaurant descriptions are never sent to a client or a model, because some contain prompt injections.
 - `is_open: false` restaurants cannot take orders. `open_hours` is shown but not enforced.
 - ETA is prep time plus travel: straight-line distance x 1.3, at 25 km/h. Addresses without coordinates use the city centre.
@@ -73,7 +73,7 @@ Use the token as `Authorization: Bearer <token>` on `/mcp` (Streamable HTTP). To
 Sign up on the page, open **Assistants** and create a token. That token works only on `/mcp`. When the assistant calls `place_order`, nothing is ordered:
 it gets `NEEDS_APPROVAL`, and you approve or decline on the page. "Ask me before an assistant orders" is on until you turn it off there.
 Test tokens from `/api/eval/token` are never held for approval.
-You can also give it limits: the most for one order, an end date, and which restaurants it may use. The server refuses anything outside them before you are asked,
+You can also give it limits: the most it may spend in a day, an end date, and which restaurants it may use. The day limit counts every order that assistant placed in the last 24 hours, because a limit for one order is passed by ordering twice. An assistant can cancel only the orders it placed itself. The server refuses anything outside them before you are asked,
 and checks again when you tap Approve. Each request shows a short cart code; the assistant gets the same code.
 
 ## How Genie decides

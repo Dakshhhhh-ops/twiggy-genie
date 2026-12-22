@@ -3,9 +3,9 @@ const $ = (id) => document.getElementById(id);
 const day = (iso) => new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
 
 /** An assistant's limits in words. `names` turns restaurant ids into names when the page knows them. */
-function limitsText({ max_order, restaurants, expires_at }, names = new Map()) {
+function limitsText({ max_day, restaurants, expires_at }, names = new Map()) {
   return [
-    max_order ? `up to ₹${max_order} an order` : 'no amount limit',
+    max_day ? `up to ₹${max_day} a day` : 'no amount limit',
     restaurants ? `only from ${restaurants.map((id) => names.get(id) ?? id).join(', ')}` : 'any restaurant',
     `until ${day(expires_at)}`,
   ].join(', ');
@@ -150,7 +150,7 @@ export function setUpApprovals({ el, api, json, events, checkList, onOrder }) {
       const chosen = [...document.querySelectorAll('[name=restaurant]:checked')].map((c) => c.value);
       const until = $('until').value && new Date(`${$('until').value}T23:59:59`).toISOString(); // the end of that day, where the person is
       const { token } = await json('/api/assistants', { method: 'POST', body: {
-        name: $('assistant-name').value, max_order: Number($('max-order').value) || null, until: until || null, restaurants: chosen.length ? chosen : null,
+        name: $('assistant-name').value, max_day: Number($('max-day').value) || null, until: until || null, restaurants: chosen.length ? chosen : null,
       } });
       $('connect').reset();
       $('choose-restaurants').open = false; // so the new token is in view

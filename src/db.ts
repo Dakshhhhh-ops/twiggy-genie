@@ -50,7 +50,9 @@ CREATE TABLE IF NOT EXISTS saved_chats (
   id uuid PRIMARY KEY, profile jsonb NOT NULL, messages jsonb NOT NULL, note text, created_at timestamptz NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS hits (key text PRIMARY KEY, n int NOT NULL, resets_at timestamptz NOT NULL);
 -- An assistant's limits, set by the person who connected it. Added later, so older databases get them here.
-ALTER TABLE tokens ADD COLUMN IF NOT EXISTS max_order int, ADD COLUMN IF NOT EXISTS restaurants jsonb;
+ALTER TABLE tokens ADD COLUMN IF NOT EXISTS max_day int, ADD COLUMN IF NOT EXISTS restaurants jsonb;
+-- The assistant that placed an order, so its spending in a day adds up and it can cancel only its own orders.
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS token_id uuid;
 CREATE INDEX IF NOT EXISTS orders_by_user ON orders (user_id, placed_at DESC);
 CREATE INDEX IF NOT EXISTS approvals_by_user ON approvals (user_id, created_at DESC);`;
 

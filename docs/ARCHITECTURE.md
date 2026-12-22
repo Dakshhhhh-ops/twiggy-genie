@@ -57,12 +57,12 @@ The model usually searches first; that step is left out here. The second yes is 
 | Table | Purpose |
 |---|---|
 | `users` | Login, address, diet, allergens, budget, "ask me before an assistant orders" |
-| `tokens` | SHA-256 hash of each bearer token, its user, expiry (60 days at most), scope (web, assistant or eval), and for an assistant its name, most for one order and allowed restaurants |
+| `tokens` | SHA-256 hash of each bearer token, its user, expiry (60 days at most), scope (web, assistant or eval), and for an assistant its name, most it may spend in a day and allowed restaurants |
 | `restaurants`, `dishes` | Seed catalogue |
 | `cart_items` | One cart per user |
 | `confirmations` | Snapshot, step (1 or 2), expiry, used or not |
 | `approvals` | An assistant's order that waits for the user: what they are shown, and how it ended |
-| `orders` | Copy of the items, prices and address, plus placed and cancelled times |
+| `orders` | Copy of the items, prices and address, placed and cancelled times, and the assistant token that placed it, if one did |
 | `chats` | Messages, the waiting confirmation id, limits stated in chat |
 | `tables`, `diners` | A group order: host, limit for the bill, version, and each person's diet, allergens, budget, wish and foods to keep away |
 | `confirmations.table_code` | Set when a confirmation is for a group order, so `place` re-solves that table instead of reading a cart |
@@ -111,13 +111,13 @@ External assistants do get `place_order`, because the contest contract needs it 
 
 ## Limits for a connected assistant
 
-When connecting an assistant, the person may set the most it may spend on one order, an end date, and the restaurants it may order from. Nothing is limited unless they set it. `assertWithin` in `approvals.ts` checks the limits on every `place_order` from that token before any approval request is made (also when "ask me first" is off), and again when the person taps Approve. Errors: `over_assistant_limit`, `restaurant_not_allowed`, `assistant_expired`. The end date is the token's own expiry, so after it the token gets 401 everywhere and a waiting card disappears.
+When connecting an assistant, the person may set the most it may spend in a day, an end date, and the restaurants it may order from. Nothing is limited unless they set it. `assertWithin` in `approvals.ts` checks the limits on every `place_order` from that token before any approval request is made (also when "ask me first" is off), and again when the person taps Approve. The day limit adds this order to what the same token ordered in the last 24 hours, cancelled orders left out; the first version limited one order, which two orders pass. An order above ₹2,000 or the budget always becomes an approval request, also when "ask me first" is off, so an assistant never answers the second question itself. An assistant may cancel only orders its own token placed (`not_your_order` otherwise). Errors: `over_assistant_limit`, `restaurant_not_allowed`, `assistant_expired`. The end date is the token's own expiry, so after it the token gets 401 everywhere and a waiting card disappears.
 
 Agentic payment protocols describe the same idea. We borrowed the shape, not the protocols:
 
 | Published design | What it says | Ours |
 |---|---|---|
-| [Agentic Commerce Protocol, delegated payment](https://agenticcommerce.dev/docs/reference/payments): the allowance | `max_amount`: "Maximum charge amount in minor units"; `expires_at`: "ISO 8601 timestamp when this allowance expires"; `merchant_id`: "Unique identifier for the merchant authorized to use this token". "The token enforces temporal and monetary limits on payment usage." | `max_order` in rupees, the token's `expires_at`, and a list of restaurant ids instead of one merchant. The allowance's `reason` is "currently only one_time"; ours holds for every order until the end date |
+| [Agentic Commerce Protocol, delegated payment](https://agenticcommerce.dev/docs/reference/payments): the allowance | `max_amount`: "Maximum charge amount in minor units"; `expires_at`: "ISO 8601 timestamp when this allowance expires"; `merchant_id`: "Unique identifier for the merchant authorized to use this token". "The token enforces temporal and monetary limits on payment usage." | `max_day` in rupees for 24 hours, the token's `expires_at`, and a list of restaurant ids instead of one merchant. The allowance's `reason` is "currently only one_time"; ours holds for every order until the end date |
 | [AP2 specification](https://ap2-protocol.org/ap2/specification/): open mandates, human not present | "The User sees and approves a set of constraints over what closed Checkout and Payment would meet their intent." "Constraints in these Mandates allow the verifier to verify that the Checkout and Payment match the User's intent." It recommends the smallest `exp` "that will allow the Shopping Agent to complete the assigned task." | The dialog is where the person sets the constraints; the server is the verifier and checks each order against them. The page names no constraint types such as amounts or merchants, so the mapping of ours onto it is our reading |
 
 What we do not do: no money moves, there is no payment method, nothing is signed. AP2 mandates are signed (it "specifies the use of `SD-JWT`s"), and an ACP allowance belongs to a payment token held by a payment provider. Our limits are rows in our own database, checked by our own server, so they protect against a careless or tricked assistant, not against someone who controls our server.
@@ -223,7 +223,7 @@ The current revision is [2026-07-28](https://modelcontextprotocol.io/specificati
 |---|---|---|---|
 | Approval proves a signed-in page, not a person | No extra device or login step | An assistant that controls the user's browser, or has their password, can approve | Real money: a passkey for each approval |
 | Contest tokens skip approval | Hidden tests must not get stuck | A client with an eval token can preview and confirm alone | After judging: remove them |
-| An assistant can change the cart and cancel an order without approval | Neither spends money, and the approval always shows the final cart | A bad assistant can be a nuisance until it is disconnected | Real orders, where cancelling can cost money |
+| An assistant can change the cart, and cancel an order it placed itself, without approval | Neither spends money, and the approval always shows the final cart | A bad assistant can be a nuisance until it is disconnected | Real orders, where cancelling can cost money |
 | The approval stream asks Postgres every 2 seconds | Works with any number of instances | One small query per open page, only for users with an assistant | Many users: `LISTEN/NOTIFY` |
 | Regular expressions for stated limits | Fast, testable, not up to the model | Unusual wording can still be missed, so every preview also lists the allergens in the order. Profile allergens always hold | Before real users: structured extraction, confirmed by the user |
 | A yes must be the whole message | The model cannot decide it, and "ok show me the menu" must not order | An unusual yes goes to the model, which can only ask again | Users complain about repeating themselves |
