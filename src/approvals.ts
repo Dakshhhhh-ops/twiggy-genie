@@ -1,6 +1,6 @@
 // An outside assistant can preview an order, but only a tap on our own page can place it.
 import type { AssistantLimits, User } from './auth.ts';
-import { UUID, type Commerce } from './commerce.ts';
+import { REASK_ABOVE, UUID, type Commerce } from './commerce.ts';
 import type { Db, Queryable } from './db.ts';
 import { AppError } from './rules.ts';
 
@@ -28,12 +28,12 @@ export function createApprovals(db: Db, shop: Commerce) {
 
   /** One request by its id, or the newest. `open` is false once its confirmation is used or expired.
    * Something that is not an id finds nothing here, and the shop then refuses it with a clear error. */
-  const find = async (q: Queryable, user: User, id?: string) => (id !== undefined && !UUID.test(id) ? undefined : (await q.query(
+  const find = async (q: Queryable, user: User, id?: string, tokenId?: string) => (id !== undefined && !UUID.test(id) ? undefined : (await q.query(
     `SELECT a.id, a.status, a.reason, a.preview, a.order_id, a.confirmation_id, a.created_at, a.token_id, t.name AS assistant, c.step, c.expires_at,
        t.max_day, t.restaurants, t.expires_at AS token_expires_at, t.expires_at > now() AS token_live,
        a.status='WAITING' AND NOT c.used AND c.expires_at > now() AS open, extract(epoch FROM c.expires_at - now())::int AS seconds_left
      FROM approvals a JOIN confirmations c ON c.id = a.confirmation_id JOIN tokens t ON t.token_id = a.token_id
-     WHERE a.user_id=$1 AND ($2::text IS NULL OR a.id::text=$2) ORDER BY a.created_at DESC LIMIT 1`, [user.id, id ?? null])).rows[0]);
+     WHERE a.user_id=$1 AND ($2::text IS NULL OR a.id::text=$2) AND ($3::text IS NULL OR a.token_id::text=$3) ORDER BY a.created_at DESC LIMIT 1`, [user.id, id ?? null, tokenId ?? null])).rows[0]);
 
   /** Ends waiting requests and spends their confirmation ids, so nothing can order with them later. */
   const close = (q: Queryable, user: User, status: 'DECLINED' | 'FAILED', reason: string, id?: string) => q.query(
@@ -47,9 +47,12 @@ export function createApprovals(db: Db, shop: Commerce) {
     if (!a.open) throw new AppError('approval_expired', 'This request ran out of time, or another order was placed instead. This one was not ordered. Call preview_order to start again.', 409);
   }
 
+  /** At a group table each guest typed their own name. An assistant's model reads seat numbers instead, as Genie's model does. */
+  const seated = <T extends { items: object[] }>(order: T): T => ({ ...order, items: order.items.map((i: any, n) => (i.for ? { ...i, for: `Person ${n + 1}` } : i)) });
+
   /** What the assistant is told: the order, "still waiting", or an error that says why not. */
   async function answer(q: Queryable, user: User, a: any, page: string) {
-    if (a.status === 'APPROVED') return shop.track(user, a.order_id, q);
+    if (a.status === 'APPROVED') return seated(await shop.track(user, a.order_id, q));
     assertOpen(a);
     return {
       status: 'NEEDS_APPROVAL' as const, confirmation_id: a.id as string, total: a.preview.total as number,
@@ -69,8 +72,10 @@ export function createApprovals(db: Db, shop: Commerce) {
       const preview = await shop.checkConfirmation(q, user, id);
       await assertWithin(q, user.token!.id, user.token!, preview); // before a person is even asked, and also when they turned asking off
       // "Don't ask me first" covers plain orders only. An order that must be asked about twice always waits for the person,
-      // so an assistant never answers the second question itself.
-      if (!askFirst && !preview.will_ask_twice_because.length) return shop.placeIn(q, user, id);
+      // so an assistant never answers the second question itself. The ₹2,000 line counts this assistant's whole day,
+      // or five orders of ₹1,900 would pass without a single question.
+      const dayTotal = await spentToday(q, user.token!.id) + preview.total;
+      if (!askFirst && !preview.will_ask_twice_because.length && dayTotal <= REASK_ABOVE) return shop.placeIn(q, user, id);
 
       const { rows } = await q.query(`SELECT count(*)::int AS n FROM approvals WHERE user_id=$1 AND created_at > now() - interval '10 minutes'`, [user.id]);
       if (rows[0].n >= MAX_REQUESTS) throw new AppError('slow_down', 'Too many approval requests. Nothing was ordered. Wait a few minutes.', 429);
@@ -86,13 +91,14 @@ export function createApprovals(db: Db, shop: Commerce) {
       const { rows } = await db.query('SELECT token_id FROM orders WHERE id=$1', [order.order_id]);
       if (rows[0].token_id !== user.token!.id)
         throw new AppError('not_your_order', `${user.token!.name} did not place this order, so it cannot cancel it. The user can cancel it by asking Genie on Twiggy.`, 403);
-      return shop.cancel(user, orderId);
+      return seated(await shop.cancel(user, orderId));
     },
-    /** Takes an order id or the confirmation id. Without one, a request newer than the last order is the answer. */
+    /** Takes an order id or the confirmation id. Without one, a request newer than the last order is the answer.
+     *  Only this assistant's own requests: what another assistant asked for is not its business. */
     track: async (user: User, id?: string) => {
-      const a = await find(db, user, id);
+      const a = await find(db, user, id, user.token!.id);
       const newer = a && !id && (await shop.orders(user)).every((o) => new Date(o.placed_at) < new Date(a.created_at));
-      return a && (id || newer) ? answer(db, user, a, page) : shop.track(user, id);
+      return a && (id || newer) ? answer(db, user, a, page) : seated(await shop.track(user, id));
     },
   });
 
