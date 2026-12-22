@@ -440,6 +440,16 @@ test('a false claim about an order never reaches the user', async () => {
   assert.match((await say(token, 'where is it', use('track_order'), { content: 'Your order has been placed.' })).text, /has been placed/, 'a claim backed by a tool is kept');
 });
 
+test('beside a preview the model\'s own prices, questions and safety words are never shown, not even while streaming', async () => {
+  const { token } = await mcp({});
+  const content = 'It is crisp. It costs 50 rupees. It is safe for you. It has no peanut. This is free of soy. A gluten-free pick. It does not contain egg. Say yes and I will order it. Shall I go on? Enjoy the chutney. ';
+  for (const script of [[use('add_to_cart', { dish_id: 'D0001' })], [use('preview_order')]]) {
+    const { text, events } = await say(token, 'a dosa', ...script, { content });
+    assert.match(text, /^It is crisp\. Enjoy the chutney\.\n\n\d x Mysore/);
+    assert.equal(events.filter((e) => e.type === 'text').map((e) => e.delta).join('').trim(), 'It is crisp. Enjoy the chutney.');
+  }
+});
+
 test('when a reply only touches on an order, code says that nothing happened', async () => {
   const { token, call } = await mcp({});
   for (const content of ['Your order was placed.', 'We have placed your order.', 'Your biryani is confirmed.', 'Order **placed**.', 'Aapka order place kar diya hai.', 'आपका ऑर्डर हो गया है।', 'Order #1234 placed, it should come before 8 pm.', 'The order was cancelled.',

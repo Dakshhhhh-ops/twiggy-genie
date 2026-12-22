@@ -104,9 +104,11 @@ function needsTheTruth(text: string, statuses: string[]) {
   const said = bare(text).replace(/\b(?:like|want) to (?:order|cancel)\b/g, ''); // "What would you like to order?"
   return (CANCEL_TALK.test(said) && !statuses.includes('CANCELLED')) || (ORDER_TALK.test(said) && !statuses.length);
 }
-const sentences = (text: string) => text.split(/(?<=[.!?।])\s+|\n+/).filter(Boolean);
+/** Beside a preview, code prints the price, the allergens and the question. The model's own version of them could be wrong, so it is dropped. */
+const CODE_SAYS_IT = /\?|₹|(?:\b|\d)rs\b|\breply\b|\bsay (?:yes|haan)\b|\bconfirm|\blet me know\b|^\s*note:|\bsafe\b|\bfree (?:of|from)\b|[- ]free\b|\b(?:has|have|contains?|with) (?:no|zero)\b|(?:\bnot|n't) (?:contain|have|include)\b|\bwithout\b|\ballergy\b|\ballergen/;
+const sentences = (text: string) => text.split(/(?<=[.!?।])\s+|\n+/).map((s) => s.trim()).filter(Boolean);
 
-/** Streams whole sentences only, and only those that `allowed` lets through, so the screen never shows a claim that the final message drops. */
+/** Streams whole sentences only, and only those that `allowed` lets through, so the screen never shows something that the final message drops. */
 export function sentenceStream(emit: Emit, allowed: (sentence: string) => boolean) {
   let held = '';
   return (delta: string) => {
@@ -278,14 +280,19 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm, ideas: ReturnType<
       const system = [aboutGroup(request) ? `${PROMPT}\n\n${GROUP_PROMPT}` : PROMPT, await context(user, request), ...(request === text ? [] : [`The user has just answered a question from the app about a food. Now do what they asked before it: "${request}"`])].map((content) => ({ role: 'system' as const, content }));
       let preview: any = null;
       const statuses: string[] = []; // of the real orders that tools returned in this turn
-      const allowed = (s: string) => !claims(s) || isTrue(s, statuses);
-      let changed = false; // the cart was changed in this turn and has something in it
+      let changed: any = null; // the cart, when it was changed in this turn and has something in it
+      const honest = (s: string) => !claims(s) || isTrue(s, statuses);
+      /** The one filter for the model's sentences, used while streaming and for the final message. */
+      const allowed = (s: string) => {
+        const order = preview ?? changed; // a changed cart will end in a preview
+        return honest(s) && !(order && (CODE_SAYS_IT.test(plain(s)) || s.includes(order.restaurant_name)));
+      };
       for (let step = 0; step < MAX_STEPS; step++) {
         const reply = await llm([...system, ...chat.messages.map((m) => ('shown' in m ? { role: m.role, content: m.content } : m))], tools, sentenceStream(emit, allowed), { mustUseTool: step === 0 && mustSearch(request) });
         if (!reply.tool_calls?.length) {
           if (changed && !preview) preview = await previewed(); // A changed cart always ends in a preview.
-          if (preview) return say(...askForYes(sentences(reply.content).filter((s) => allowed(s) && !/\?|₹|\brs\b|\breply\b|\bconfirm|\blet me know\b|^note:/i.test(s) && !s.includes(preview.restaurant_name)).join(' '), preview));
-          if (!sentences(reply.content).every(allowed)) return say('Nothing was ordered or cancelled just now. What would you like to do?');
+          if (preview) return say(...askForYes(sentences(reply.content).filter(allowed).join(' '), preview));
+          if (!sentences(reply.content).every(honest)) return say('Nothing was ordered or cancelled just now. What would you like to do?');
           const text = reply.content || 'Sorry, I lost my train of thought. Could you say that again?';
           return say(needsTheTruth(text, statuses) ? `${text}\n\n${NOTHING_DONE}` : text, text);
         }
@@ -304,7 +311,7 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm, ideas: ReturnType<
             if (r.ok && name === 'track_order') statuses.push(r.data.status);
             if (r.ok && ['preview_order', 'preview_group_order'].includes(name)) preview = r.data;
             if (r.ok && name === 'start_group_order') emit({ type: 'table', code: r.data.code });
-            if (r.ok && name === 'add_to_cart') { changed = r.data.items.length > 0; preview = null; }
+            if (r.ok && name === 'add_to_cart') { changed = r.data.items.length ? r.data : null; preview = null; }
           } catch (e) { content = `Bad tool call: ${(e as Error).message}`; }
           chat.messages.push({ role: 'tool', tool_call_id: c.id, content });
         }
