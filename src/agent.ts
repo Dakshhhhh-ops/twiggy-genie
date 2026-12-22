@@ -7,7 +7,7 @@ import { wantsIdeas, type createIdeas } from './ideas.ts';
 import type { ChatMessage, Llm } from './llm.ts';
 import { buildMcpServer } from './mcp.ts';
 import { plain } from './hinglish.ts';
-import { ALLERGENS, AppError, foodsNamed, rupees, statedLimits, stricter, unclearFoods, unlabelled, type Allergen, type Limits } from './rules.ts';
+import { ALLERGENS, AppError, foodsNamed, requestLog, rupees, statedLimits, stricter, unclearFoods, unlabelled, type Allergen, type Limits } from './rules.ts';
 
 export type Emit = (event: { type: string; [k: string]: unknown }) => void;
 /** The question code asked last. Only the very next message can answer it, and code reads that answer. */
@@ -263,7 +263,7 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm, ideas: ReturnType<
     try { saved = await save(user.id, chat); } catch (e) { failure ??= e; } // the first error is the one to report
     await mcp.close();
     // One line per turn to see cost and behaviour in production. Never what anyone wrote.
-    console.log(`genie_turn ${JSON.stringify({ ...log, ms: Date.now() - started, saved, failed: !!failure })}`);
+    requestLog.line(`genie_turn ${JSON.stringify({ ...log, ms: Date.now() - started, saved, failed: !!failure })}`);
     if (saved || acted) answer.forEach(emit);
     emit({ type: 'cart', cart: await shop.cart(user) });
     if (failure) throw failure;

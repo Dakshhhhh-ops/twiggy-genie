@@ -11,7 +11,7 @@ import { foodAnswer, forModel, isNo, isYes, mustUseTool, sentenceStream, wantsCa
 import { whatChanged } from '../src/commerce.ts';
 import { openDb } from '../src/db.ts';
 import type { ChatMessage, Llm, Reply, Tool } from '../src/llm.ts';
-import { blockedReason, orderStatus, parseAllergens, statedLimits, unlabelled, unclearFoods, type Dish } from '../src/rules.ts';
+import { blockedReason, orderStatus, parseAllergens, requestLog, statedLimits, unlabelled, unclearFoods, type Dish } from '../src/rules.ts';
 
 type Script = Partial<Reply> & { wait?: Promise<unknown> }; // wait: the model answers only after this
 const db = await openDb();
@@ -444,6 +444,8 @@ test('the model cannot empty a cart before the user has answered', async () => {
 
 test('each turn leaves one log line, without anything the user wrote', async (t) => {
   const { token } = await mcp({}), log = t.mock.method(console, 'log', () => {});
+  requestLog.on = true; // as on a running server; tests keep it off so their own output stays readable
+  t.after(() => { requestLog.on = false; });
   await say(token, 'secret words', { ...use('view_cart'), model: 'm1', usage: { input: 10, output: 2 } }, { content: 'Your order was placed.', model: 'm1', usage: { input: 20, output: 3 } });
   const lines = log.mock.calls.map((c) => String(c.arguments[0])).filter((l) => l.startsWith('genie_turn '));
   assert.equal(lines.length, 1);

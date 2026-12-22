@@ -14,7 +14,7 @@ import { createIdeas, type World } from './ideas.ts';
 import { createLlm, type Llm } from './llm.ts';
 import { buildMcpServer } from './mcp.ts';
 import { evalResults } from './results.ts';
-import { AppError, DIETS, logError, parseAllergens } from './rules.ts';
+import { AppError, DIETS, logError, parseAllergens, requestLog } from './rules.ts';
 import { DinerInput, type Who } from './table.ts';
 
 const num = z.preprocess((v) => (v === '' ? undefined : v), z.coerce.number().optional()); // "?max_price=" means no limit, not a limit of 0
@@ -279,7 +279,7 @@ export async function createApp(db: Db, llm: Llm = createLlm(), world: World = {
     await transport.handleRequest(req, res, req.body);
     // One line per request for the log: who, which tools, how long. No arguments and no results.
     const calls = (Array.isArray(req.body) ? req.body : [req.body]).map((m) => (m?.method === 'tools/call' ? m.params?.name : m?.method));
-    console.log(`mcp ${user.id.slice(0, 8)} ${calls.slice(0, 5).join(',')}${calls.length > 5 ? ` +${calls.length - 5}` : ''} ${Date.now() - started}ms`);
+    requestLog.line(`mcp ${user.id.slice(0, 8)} ${calls.slice(0, 5).join(',')}${calls.length > 5 ? ` +${calls.length - 5}` : ''} ${Date.now() - started}ms`);
   });
   app.all('/mcp', (_req, res) => { res.status(405).set('Allow', 'POST').json({ error: 'method_not_allowed', message: 'Use POST.' }); });
 

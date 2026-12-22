@@ -1,7 +1,7 @@
 // Scripted "models" with no understanding, run through the real app and graded exactly like npm run eval.
 // They show what a real model's score is worth: a request that a script passes says little about understanding.
 // A script that never searches passes at most the 6 requests that need a question, by always asking the same one.
-// A script that searches passes far more: the last one only follows the notes the server's search returns, and passes 35 of 40.
+// A script that searches passes far more: the last one only follows the notes the server's search returns, and passes 39 of 40.
 // That is the floor to compare a model with. The search already hides unsafe, closed and too expensive dishes and says why it
 // found nothing, so the 40 requests mostly test the server. They cannot rank two good models against each other.
 //   npm run baselines            add --why to see each failure

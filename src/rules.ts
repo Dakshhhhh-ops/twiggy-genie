@@ -8,6 +8,9 @@ export class AppError extends Error {
 /** An unexpected error, for our log: its code and message only. The whole error can carry query values such as chat text. */
 /** One way to write an amount wherever a person may read it: ₹1,343. */
 export const rupees = (n: number) => `₹${n.toLocaleString('en-IN')}`;
+/** One line per chat turn and per MCP request, for the log of a running server: who called what and how long it took, never what anyone wrote.
+ *  Off until the real server starts, so tests and eval scripts, which start the app themselves, print only their own reports. */
+export const requestLog = { on: false, line(text: string) { if (this.on) console.log(text); } };
 export const logError = (e: unknown) => console.error(`error ${(e as { code?: string })?.code ?? ''}: ${(e as Error)?.message ?? e}`);
 
 export const DIETS = ['veg', 'jain', 'eggetarian', 'nonveg'] as const;
