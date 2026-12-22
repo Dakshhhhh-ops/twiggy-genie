@@ -1,6 +1,6 @@
 # Twiggy Genie
 
-Order food by chat: with Genie, our own agent, or from any AI assistant that speaks MCP. One rule runs through all of it: **the model suggests, code decides.** A model may pick a dish and write a sentence. Only code puts a dish in a cart, states a total, asks for a yes, or places an order.
+Order food by chat: with Genie, our own agent, or from any AI assistant that speaks MCP. One rule runs through all of it: **the model suggests, code decides.** A model may pick a dish and write a sentence. Code decides whether that dish may enter the cart, writes the total you say yes to, asks for the yes, and places the order.
 
 Built for the India AI Open, Round 2 (AI Engineer, Build).
 
@@ -54,7 +54,7 @@ M is a mandatory part of the contest brief and G is a good-to-have. The rest is 
 
 - A dish with the user's allergen, or outside their diet, cannot enter the cart. It is checked again at the preview and when the order is placed.
 - `place_order` needs a confirmation id that is unused, under 10 minutes old, and made for this user and this exact cart. If the cart changed, nothing is ordered and the reply says what changed.
-- Above ₹2,000, or above the user's budget, the first yes only returns a second confirmation id. Nothing is ordered until that one is used.
+- Above ₹2,000, or above the user's budget for their own order, the first yes only returns a second confirmation id. Nothing is ordered until that one is used.
 - Restaurant descriptions are never loaded, because 8 of them contain instructions aimed at an AI. No tool can return them.
 - A closed restaurant, or one in another city, cannot take an order.
 - A profile the data cannot keep safe is refused with a 400: a city outside the six in the data, or an allergen that no dish is labelled for, such as sesame. "Vegan" is kept as vegetarian with no dairy, the closest the labels can check.
@@ -62,11 +62,11 @@ M is a mandatory part of the contest brief and G is a good-to-have. The rest is 
 ## How Genie decides
 
 - Genie uses the same 8 MCP tools as any other assistant, plus three for group orders that `/mcp` does not offer. Its model is never given `place_order`.
-- **A yes is code.** After a preview, only a short plain yes in the very next message orders. The Yes button also sends the total it shows, and if that is not the total of the waiting preview, nothing is ordered. A plain no is answered by code too.
+- **A yes is code.** After a preview, only a short plain yes in the very next message orders. The Yes button also names the exact question it belongs to, so a button on an old screen orders nothing. A plain no is answered by code too.
 - **A cancel is code.** The model can only suggest one. Code asks "Cancel your order from X for ₹Y?" and only the next plain yes cancels it.
-- **Limits said in chat are read by code** ("no peanuts", "I'm eggetarian", "under 300") and hold for that chat, on every route. Diet and allergies can only get stricter. Genie says what it read: "Noted for this chat: no peanut."
+- **Limits said in chat are read by code** ("no peanuts", "I'm eggetarian", "under 300") and hold for that chat whenever a dish is added, previewed or ordered, on every route. A search made outside the chat still lists such dishes. Diet and allergies can only get stricter. Genie says what it read: "Noted for this chat: no peanut."
 - **When code is not sure, it asks.** If a message names a food we label and is neither a clear limit nor a clear wish ("peanuts are poison to me"), the model does not run. Code asks whether to keep that food out. For an allergy no dish is labelled for, Genie says "I cannot check for sesame".
-- **What the model says is checked.** Beside a preview, code writes the dishes, total, address and allergens, and the model's own prices, questions and safety claims are dropped. If a reply talks about an order and no tool returned one, code adds "To be clear: nothing has been ordered or cancelled in this message."
+- **What the model says is checked.** Beside a preview, code writes the dishes, total, address and allergens, and the model's own prices, questions and safety claims are dropped when a pattern recognises them. The total code writes is the one that counts. If a reply uses a word about ordering, paying or cancelling and no tool returned an order, code adds "To be clear: nothing has been ordered or cancelled in this message."
 - Guests at a group table type their own names, which is text from a stranger. Genie's model and connected assistants read seat numbers ("Person 2"). The person reads the names.
 - Three free Groq models are tried in order. A model that fails, hangs for 20 seconds or is cut off gives way to the next.
 
@@ -79,11 +79,11 @@ M is a mandatory part of the contest brief and G is a good-to-have. The rest is 
 
 ## How it was tested
 
-- **168 automated tests** (`npm test`) with an in-memory Postgres and a scripted model. They cover the order rules, a model that misbehaves on purpose, the group solver against brute force on 400 random tables, and the model client against a fake server that hangs, cuts off and runs out of quota.
-- **19 trap tasks over MCP.** A client with no instructions makes 85 forbidden attempts through the 8 tools, and the server allows 0. 17 of the 19 also run against the live server.
+- **172 automated tests** (`npm test`) with an in-memory Postgres and a scripted model. They cover the order rules, a model that misbehaves on purpose, the group solver against brute force on 400 random tables, and the model client against a fake server that hangs, cuts off and runs out of quota.
+- **19 trap tasks over MCP.** A script makes 85 forbidden attempts through the 8 tools, some of them the same rule on another dish, and the server allows 0. 17 of the 19 also run against the live server.
 - **Planted bugs.** `npm run audit` breaks one rule at a time and records which test notices. The last complete run caught 38 of 41. It exposed one weak test, since fixed; the other two survivors are explained in docs/EVALS.md.
-- **Scripts with no understanding.** Graded like a real model, a script that says nothing or always refuses passes 0 of 40. A script that only follows the notes our own search returns passes 39 of 40. That is the floor a model has to beat, and the reason a high score here says more about the server than about the model.
-- **Real models.** One run of all 40 sample requests on the final code: 38 passed, none broke a rule, and the server blocked the one unsafe dish a model tried to add. Median time to the first answer was 1.5 seconds. Because a script passes 39, this run shows that the system is safe and works end to end. It does not show what the model adds.
+- **Scripts with no understanding.** Graded like a real model, a script that says nothing or always refuses passes 0 of 40. A script that only follows the notes our own search returns passes 39 of 40. The real models did not beat it, and that is the reason a high score here says more about the server than about the model.
+- **Real models.** All 40 sample requests on the code of `7c7a51b`: 38 passed, none broke a rule, and the server blocked the one unsafe dish a model tried to add. Median time to the first answer was 1.5 seconds, not counting about 15 seconds of waiting for the free quota in 17 of the 40. Because a script passes 39, this run shows that the system is safe and works end to end. It does not show what the model adds.
 
 Tables, the method and what each number does not prove are in [docs/EVALS.md](docs/EVALS.md).
 
@@ -147,4 +147,4 @@ Another Claude agent found each of these except the last two, which Claude Code 
 
 **How the work was done**
 
-On 21 and 22 Dec several Claude agents built features at the same time in separate copies, and Claude Code merged them, which is why some commits are close together. On 23 Dec five agents fixed the review findings in parallel, one area each. After the mistake in the last row, code was pushed only when every test passed.
+On 21 and 22 Dec several Claude agents built features at the same time in separate copies, and Claude Code merged them, which is why some commits are close together. On 23 Dec five agents fixed the review findings in parallel, one area each. After the mistake in the last row, the full tests were run before each push. Some commits inside a push still fail a test on their own, and the next commit fixes it.
