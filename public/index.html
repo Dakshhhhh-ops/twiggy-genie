@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Twiggy Genie</title>
+  <title>Twiggy: order food by saying what you want</title>
   <meta name="description" content="Order food by saying what you want. Your diet and allergies are always respected.">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%230b6b4f'/><path d='M7 15h18a9 9 0 0 1-18 0z' fill='%23ffd23f'/></svg>">
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -23,8 +23,10 @@
   </main>
 
   <main id="welcome" hidden>
+    <p class="brand">Twiggy</p>
     <h1>Say what you feel like eating.</h1>
-    <p class="lead">Genie finds it, checks it against your diet and allergies, and orders only when you say yes.</p>
+    <p class="lead">Genie, the chat agent in Twiggy, finds it, checks it against your diet and allergies, and orders only when you say yes.</p>
+    <p class="mcp-line">Twiggy also works from any AI assistant that supports MCP. Address: <code id="mcp-here"></code></p>
     <div class="test-account">
       <button type="button" class="primary" id="test-account">Try it with a fresh test account</button>
       <p>One tap makes a new account with a sample profile, just for you, and shows what to try. Nothing is real: no payment, no delivery.</p>
@@ -32,11 +34,10 @@
     </div>
     <form id="account">
       <div class="tabs">
-        <button type="button" data-mode="guest" aria-pressed="true">Try as guest</button>
-        <button type="button" data-mode="signup" aria-pressed="false">Sign up</button>
+        <button type="button" data-mode="signup" aria-pressed="true">Sign up</button>
         <button type="button" data-mode="login" aria-pressed="false">Log in</button>
       </div>
-      <fieldset id="credentials" hidden disabled>
+      <fieldset id="credentials">
         <label>Email <input name="email" type="email" autocomplete="email" required></label>
         <label>Password <input name="password" type="password" minlength="8" autocomplete="current-password" required></label>
       </fieldset>
@@ -70,16 +71,16 @@
       </fieldset>
       <p id="form-error" role="alert"></p>
       <div class="actions">
-        <button class="primary" id="submit">Start ordering</button>
+        <button class="primary" id="submit">Create account</button>
         <button type="button" id="close-profile" hidden>Close</button>
       </div>
     </form>
-    <p class="aside"><a href="break.html">Try to break Genie</a>: attack the live server and see which rule stops you.</p>
+    <p class="aside"><a href="break.html">Try to break Genie</a>: ask for food it must refuse, and see which rule stops you.</p>
   </main>
 
   <div id="shop" hidden>
     <header>
-      <strong>Twiggy Genie</strong>
+      <strong>Twiggy</strong>
       <button id="who" title="Edit your food profile"></button>
       <button id="friends">Order with friends</button>
       <button id="open-assistants">Assistants</button>
@@ -87,6 +88,19 @@
       <button id="logout">Log out</button>
     </header>
     <section id="chat" aria-label="Chat with Genie">
+      <details id="tour" hidden>
+        <summary>Things to try</summary>
+        <p>Your test account starts as vegetarian, in Bengaluru, with a tree nut allergy. Its cart is yours alone.</p>
+        <ol>
+          <li><button type="button" data-say="Paneer butter masala please">Order in chat: "paneer butter masala"</button></li>
+          <li><button type="button" data-say="No peanuts. Get me a peanut chikki">Say "no peanuts", then ask for peanut chikki</button></li>
+          <li><button type="button" data-say="Ten paneer butter masala">Order above ₹2,000 and see it ask twice</button></li>
+          <li><button type="button" data-press="friends">Open a group table</button></li>
+          <li><button type="button" data-press="open-assistants">Connect an assistant, with a spending limit</button></li>
+          <li><a href="break.html">Try to break Genie</a></li>
+        </ol>
+        <button type="button" id="hide-tour">Hide this list</button>
+      </details>
       <div id="log" role="log" aria-live="polite" tabindex="0"></div>
       <div id="ideas"></div>
       <form id="composer">
@@ -110,7 +124,7 @@
 
   <dialog id="assistants" aria-labelledby="assistants-title">
     <h2 id="assistants-title">Connect an assistant</h2>
-    <p id="assistants-guest">Sign up or log in to let another AI assistant order for you. Guests have no account to connect it to.</p>
+    <p id="assistants-guest">Sign up or log in first. Then you can let another AI assistant order for you.</p>
     <div id="assistants-body">
       <p>Give another AI assistant its own token. It can search and fill your cart, but it cannot open this page or approve its own orders.</p>
       <label class="check"><input type="checkbox" id="ask-first"> Ask me before an assistant orders</label>

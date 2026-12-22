@@ -16,7 +16,7 @@ button:disabled { opacity: .55; cursor: default; }
 input:not([type=checkbox]), select { width: 100%; padding: 10px 12px; border: 1px solid #9fb0a8; border-radius: 10px; background: var(--paper); }
 
 /* Welcome and profile */
-#welcome, #load-error { max-width: 620px; margin: 0 auto; padding: clamp(28px, 8vh, 88px) 20px 40px; }
+#welcome, #load-error { max-width: 620px; margin: 0 auto; padding: clamp(20px, 5vh, 60px) 20px 40px; }
 h1 { font-size: clamp(38px, 8vw, 62px); line-height: 1.02; letter-spacing: -.03em; margin: 0 0 14px; text-wrap: balance; }
 .lead { font-size: 19px; color: var(--muted); margin: 0 0 28px; max-width: 46ch; }
 #account { background: var(--paper); border-radius: 18px; padding: 22px; display: grid; gap: 18px; }
@@ -57,12 +57,16 @@ header strong { font-size: 21px; letter-spacing: -.02em; }
 .checks summary { cursor: pointer; font-weight: 600; }
 .checks ul { margin: 6px 0 0; padding-left: 20px; }
 .checks li::marker { content: '✓  '; color: var(--green); font-weight: 700; }
-.tour { border: 2px solid var(--ink); border-radius: 14px; padding: 14px 16px; }
-.tour h2 { font-size: 19px; margin: 0; }
-.tour p { margin: 4px 0 8px; color: var(--muted); }
-.tour ol { margin: 0 0 10px; padding-left: 22px; display: grid; gap: 6px; }
-.tour li button { text-align: left; padding: 6px 12px; }
-.tour a { color: var(--ink); }
+#tour { flex: none; max-height: 70%; overflow-y: auto; margin: 14px 14px 0; border: 2px solid var(--ink); border-radius: 14px; padding: 0 16px; }
+#tour[open] { padding-bottom: 14px; }
+#tour summary { cursor: pointer; font-weight: 700; padding: 10px 0; }
+#tour p { margin: 0 0 8px; color: var(--muted); }
+#tour ol { margin: 0 0 10px; padding-left: 22px; display: grid; gap: 6px; }
+#tour li button { text-align: left; padding: 9px 12px; }
+#tour a { display: inline-block; color: var(--ink); padding: 9px 0; }
+.brand { font-size: 24px; font-weight: 700; letter-spacing: -.02em; color: var(--green); margin: 0 0 10px; }
+.mcp-line { margin: -14px 0 24px; }
+.mcp-line code { font: 15px/1.5 ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
 .test-account { background: var(--yellow); border-radius: 18px; padding: 18px 22px; margin: 0 0 18px; }
 .test-account .primary { width: 100%; padding-block: 12px; background: var(--ink); border-color: var(--ink); }
 .test-account p { margin: 8px 0 0; }

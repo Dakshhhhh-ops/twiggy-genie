@@ -8,7 +8,7 @@ const STAGES = { PLACED: 'Placed', ACCEPTED: 'Accepted', PREPARING: 'Being prepa
 
 let token = localStorage.getItem('token');
 let user = null;
-let mode = 'guest';
+let mode = 'signup';
 let busy = false;
 let tracking = null;
 let mayConfirm = true; // a yes could place an order now, or we cannot be sure; speech is then never sent without a tap
@@ -31,14 +31,14 @@ const showScreen = (id) => ['load-error', 'welcome', 'shop'].forEach((other) => 
 
 function setMode(next) {
   mode = next;
-  const login = mode === 'login', needsLogin = login || mode === 'signup';
+  const login = mode === 'login', needsLogin = mode !== 'edit';
   document.querySelectorAll('[data-mode]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.mode === mode));
   document.querySelector('.tabs').hidden = mode === 'edit';
   $('credentials').hidden = $('credentials').disabled = !needsLogin;
   $('account').password.autocomplete = login ? 'current-password' : 'new-password';
   $('profile').hidden = $('profile').disabled = login;
   $('close-profile').hidden = mode !== 'edit';
-  $('submit').textContent = { guest: 'Start ordering', signup: 'Create account', login: 'Log in', edit: 'Save profile' }[mode];
+  $('submit').textContent = { signup: 'Create account', login: 'Log in', edit: 'Save profile' }[mode];
   $('form-error').textContent = '';
 }
 document.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', () => setMode(b.dataset.mode)));
@@ -55,7 +55,7 @@ $('account').addEventListener('submit', (e) => {
   once($('submit'), async () => {
     if (mode === 'edit') await api('/api/me', { method: 'PUT', body: profile });
     else {
-      const [path, body] = { guest: ['/api/eval/token', profile], signup: ['/api/signup', { ...login, ...profile }], login: ['/api/login', login] }[mode];
+      const [path, body] = mode === 'login' ? ['/api/login', login] : ['/api/signup', { ...login, ...profile }];
       token = (await json(path, { method: 'POST', body })).token;
       localStorage.setItem('token', token);
     }
@@ -85,26 +85,25 @@ $('test-account').addEventListener('click', (e) => {
     const id = crypto.randomUUID();
     token = (await json('/api/signup', { method: 'POST', body: { ...SAMPLE, email: `test-${id.slice(0, 13)}@example.com`, password: id } })).token;
     localStorage.setItem('token', token);
+    localStorage.setItem('tour', 'on');
     await start();
-    showTour();
   }).catch((err) => { $('test-error').textContent = err.message; });
 });
-/** Things worth trying, each one tap away. */
-function showTour() {
-  const tryIt = (text, run) => el('li', {}, el('button', { type: 'button', textContent: text, onclick: run }));
-  const tour = el('section', { className: 'tour', ariaLabel: 'Things to try' },
-    el('h2', { textContent: 'Things to try' }),
-    el('p', { textContent: 'This test account is vegetarian, in Bengaluru, allergic to tree nuts. Your cart is yours alone.' }),
-    el('ol', {},
-      tryIt('Order in chat: "paneer butter masala"', () => send('Paneer butter masala please')),
-      tryIt('Say "no peanuts", then ask for peanut chikki', () => send('No peanuts. Get me a peanut chikki')),
-      tryIt('Order above ₹2,000 and see it ask twice', () => send('Ten paneer butter masala')),
-      tryIt('Open a group table', () => $('friends').click()),
-      tryIt('Connect an assistant, with a spending limit', () => $('open-assistants').click()),
-      el('li', {}, el('a', { href: 'break.html', textContent: 'Try to break Genie on /break.html' }))),
-    el('button', { type: 'button', className: 'close', textContent: 'Hide this list', onclick: () => { tour.remove(); $('message').focus(); } }));
-  $('log').prepend(tour);
+/** "Things to try" is open before the first message, and one line after it, until the person hides it. */
+function showTour(open) {
+  $('tour').hidden = localStorage.getItem('tour') !== 'on';
+  $('tour').open = open;
 }
+$('tour').addEventListener('click', ({ target }) => {
+  if (target.dataset.say) send(target.dataset.say);
+  if (target.dataset.press) $(target.dataset.press).click();
+});
+$('hide-tour').addEventListener('click', () => {
+  localStorage.removeItem('tour');
+  $('tour').hidden = true;
+  $('message').focus();
+});
+$('mcp-here').textContent = `${location.origin}/mcp`;
 $('close-profile').addEventListener('click', () => showScreen('shop'));
 
 function logout() {
@@ -112,10 +111,11 @@ function logout() {
   approvals.stop();
   stopVoice();
   localStorage.removeItem('token');
+  localStorage.removeItem('tour');
   token = user = null;
   $('log').replaceChildren();
   $('account').reset();
-  setMode('guest');
+  setMode('signup');
   showScreen('welcome');
 }
 $('logout').addEventListener('click', logout);
@@ -132,6 +132,7 @@ async function openShop() {
   showScreen('shop');
   $('log').replaceChildren();
   chat.messages.forEach((m) => bubble(m.role, m.content));
+  showTour(!chat.messages.length);
   if (!chat.messages.length) greet();
   mayConfirm = chat.messages.length > 0; // the saved chat may end in a question the page no longer shows
   $('message').focus();
@@ -164,6 +165,7 @@ function bubble(role, text) {
 async function greet() {
   const greeting = bubble('assistant', 'What do you feel like eating? You can mention a dish, a budget, how soon you want it, or anything to avoid.');
   $('ideas').replaceChildren();
+  if (!$('tour').hidden) return; // one list of suggestions at a time
   const { why, dishes, weather_used } = await json('/api/ideas').catch(() => ({ dishes: [] })); // the chat works without ideas
   if (!dishes.length || $('log').lastChild !== greeting) return; // the chat has moved on
   $('ideas').replaceChildren(
@@ -202,6 +204,7 @@ async function send(text) {
   const aloud = heard || $('read-aloud').firstChild.checked;
   stopVoice();
   $('ideas').replaceChildren();
+  $('tour').open = false;
   const question = document.querySelector('.confirm');
   document.querySelectorAll('.confirm, .save-chat').forEach((c) => c.remove());
   const mine = bubble('user', text);
@@ -274,6 +277,7 @@ $('new-chat').addEventListener('click', (e) => {
     await api('/api/chat', { method: 'DELETE' });
     mayConfirm = false;
     $('log').replaceChildren();
+    showTour(true);
     greet();
   });
 });
@@ -366,6 +370,6 @@ function showOrder(o) {
     })] : []));
 }
 
-setMode('guest');
+setMode('signup');
 if (token) start();
 else showScreen('welcome');
