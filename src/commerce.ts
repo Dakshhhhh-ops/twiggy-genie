@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { User } from './auth.ts';
 import type { Db, Queryable } from './db.ts';
 import { createTables } from './table.ts';
@@ -15,6 +15,8 @@ const CONFIRMATION_MINUTES = 10;
 const FILLER = new Set('a an the some any for with without no free food dish dishes meal lunch dinner breakfast snack light something jain vegetarian vegan eggless spicy not non less'.split(' '));
 const BUDGET_WORDS = /^(?:\d+k?|under|below|within|less|than|more|upto|up|to|at|most|max|maximum|budget|rs|cheaper)$/;
 const CANCELLABLE = ['PLACED', 'ACCEPTED'];
+const DIET_NAMES: Record<Diet, string> = { veg: 'vegetarian', jain: 'Jain', eggetarian: 'eggetarian', nonveg: 'non-vegetarian' };
+const words = (list: string[]) => list.join(', ').replaceAll('_', ' ');
 
 /** The profile rule, plus anything stricter the user said in chat. */
 const blockedFor = (user: User, d: Dish, avoid: string[] = []) =>
@@ -179,8 +181,8 @@ export async function createCommerce(db: Db) {
     if (!c.items.length) fail('empty_cart', 'The cart is empty.');
     c.items.forEach((i) => assertOrderable(user, dishOf(i.dish_id)));
     // What the user agreed to. It must still match when the order is placed. The budget is included because it decides who is asked twice.
-    const budget = user.limits?.budget ?? user.budget;
-    return { cart: c, snapshot: JSON.stringify([c.items, c.total, user.address, user.lat, user.lng, budget]) };
+    const budget = user.limits?.budget ?? user.budget ?? null;
+    return { cart: c, snapshot: JSON.stringify({ items: c.items, total: c.total, address: user.address, lat: user.lat, lng: user.lng, budget }) };
   }
 
   async function newConfirmation(q: Queryable, userId: string, snapshot: string, step: number, tableCode: string | null = null) {
@@ -196,9 +198,25 @@ export async function createCommerce(db: Db) {
   ];
 
   /** What a person is shown before saying yes. */
-  const describe = (user: User, c: Awaited<ReturnType<typeof cart>>, code?: string | null) => ({
-    ...c, allergens: [...new Set(c.items.flatMap((i) => dishOf(i.dish_id).allergens))].sort(), address: user.address, will_ask_twice_because: reasonsFor(user, c.total, code),
-  });
+  function describe(user: User, c: Awaited<ReturnType<typeof cart>>, code?: string | null) {
+    const allergens = [...new Set(c.items.flatMap((i) => dishOf(i.dish_id).allergens))].sort();
+    return { ...c, allergens, address: user.address, will_ask_twice_because: reasonsFor(user, c.total, code), checks: checks(user, c, allergens, code) };
+  }
+  /** The checks code has just passed for this exact cart, in words, so a person sees them next to the yes. The model writes none of it. */
+  function checks(user: User, c: Awaited<ReturnType<typeof cart>>, contains: string[], code?: string | null) {
+    const r = restaurantOf(c.restaurant_id!), avoid = [...new Set([...user.allergens, ...(user.limits?.allergens ?? [])])].sort();
+    const budget = code ? null : user.limits?.budget ?? user.budget;
+    return [
+      ...(code ? ['Allergies and diet: each dish was checked against the person it is for.', 'Each person\'s budget and the limit for the bill were used to choose the dishes.'] : [
+        `Allergies: ${avoid.length ? `none of yours (${words(avoid)}) is in any dish` : 'you have none on file'}. This order contains ${contains.length ? words(contains) : 'none of the allergens we track'}.`,
+        `Diet: every dish is allowed for a ${DIET_NAMES[user.limits?.diet ?? user.diet]} diet.`,
+        budget ? `Budget: ₹${c.total} is ${c.total > budget ? `above your ₹${budget}, so you will be asked twice` : `within your ₹${budget}`}.` : 'Budget: none set.',
+      ]),
+      `${r.name} is open and delivers in ${r.city}.`,
+      c.total > REASK_ABOVE ? `₹${c.total} is above ₹${REASK_ABOVE.toLocaleString('en-IN')}, so you will be asked twice.` : `₹${c.total} is not above ₹${REASK_ABOVE.toLocaleString('en-IN')}, the most for one yes.`,
+      `This yes is good for ${CONFIRMATION_MINUTES} minutes, for this exact cart only.`,
+    ];
+  }
   /** A group has its own limits, so the host's own budget does not count for it. */
   const reasonsFor = (user: User, total: number, code?: string | null) => (code ? reaskReasons(user, total, null) : reaskReasons(user, total));
   const orderable = (user: User, q: Queryable, code?: string | null) => (code ? tables.order(user, code, q) : checkedCart(user, q));
@@ -220,7 +238,7 @@ export async function createCommerce(db: Db) {
     if (!rows[0]) fail('invalid_confirmation', 'This confirmation id is unknown, used or expired. Call preview_order and ask the user again.', 409);
     const code: string | null = rows[0].table_code;
     const now = await orderable(user, q, code);
-    if (now.snapshot !== rows[0].snapshot) fail('cart_changed', 'The cart, address or budget changed after the preview. Call preview_order and ask the user again.', 409);
+    if (now.snapshot !== rows[0].snapshot) fail('cart_changed', `${whatChanged(rows[0].snapshot, now.snapshot)} Call preview_order and ask the user again.`, 409);
     return { ...now, step: rows[0].step as number, code };
   }
 
@@ -228,7 +246,7 @@ export async function createCommerce(db: Db) {
   async function checkConfirmation(q: Queryable, caller: User, confirmationId: string) {
     const user = await lockUser(q, caller);
     const c = await confirmed(q, user, confirmationId);
-    return describe(user, c.cart, c.code);
+    return { ...describe(user, c.cart, c.code), fingerprint: fingerprint(c.snapshot) };
   }
 
   const place = (caller: User, confirmationId: string) => db.tx((q) => placeIn(q, caller, confirmationId));
@@ -289,3 +307,35 @@ export async function createCommerce(db: Db) {
 export type Commerce = Awaited<ReturnType<typeof createCommerce>>;
 
 function fail(code: string, message: string, status = 400): never { throw new AppError(code, message, status); }
+
+/** A short name for one exact cart: two requests with the same code are the same order. */
+export const fingerprint = (snapshot: string) => createHash('sha256').update(snapshot).digest('hex').slice(0, 8).toUpperCase();
+
+/** Says what differs between the snapshot at the preview and the one now, so nobody has to guess what "changed" means. */
+export function whatChanged(before: string, after: string): string {
+  const was = JSON.parse(before), now = JSON.parse(after);
+  if (Array.isArray(was) || Array.isArray(now)) return 'The cart, address or budget changed after the preview.'; // a preview saved before snapshots had names
+  type Line = { dish_id: string; name: string; quantity: number; unit_price: number; for?: string };
+  const key = (i: Line) => `${i.dish_id} ${i.for ?? ''}`, label = (i: Line) => (i.for ? `${i.name} for ${i.for}` : i.name);
+  const lines = (s: { items: Line[] }) => new Map(s.items.map((i) => [key(i), i]));
+  const [old, current] = [lines(was), lines(now)];
+  const names = (s: { people?: { id: string; name: string }[] }) => new Map((s.people ?? []).map((p) => [p.id, p.name]));
+  const [seated, seatedNow] = [names(was), names(now)];
+  const money = (n: number | null) => (n ? `₹${n}` : 'none');
+  const changes = [
+    ...[...seatedNow].filter(([id]) => !seated.has(id)).map(([, name]) => `${name} joined the table`),
+    ...[...seated].filter(([id]) => !seatedNow.has(id)).map(([, name]) => `${name} left the table`),
+    ...[...current.values()].filter((i) => !old.has(key(i))).map((i) => `${label(i)} was added`),
+    ...[...old.values()].filter((i) => !current.has(key(i))).map((i) => `${label(i)} was removed`),
+    ...[...current.values()].flatMap((i) => {
+      const o = old.get(key(i));
+      return [
+        ...(o && o.quantity !== i.quantity ? [`${label(i)} went from ${o.quantity} to ${i.quantity}`] : []),
+        ...(o && o.unit_price !== i.unit_price ? [`${label(i)} now costs ₹${i.unit_price}, not ₹${o.unit_price}`] : []),
+      ];
+    }),
+    ...(was.address !== now.address || was.lat !== now.lat || was.lng !== now.lng ? [`the address changed from "${was.address}" to "${now.address}"`] : []),
+    ...(was.budget !== now.budget ? [`the budget changed from ${money(was.budget)} to ${money(now.budget)}`] : []),
+  ];
+  return changes.length ? `The order changed after the preview: ${changes.join('; ')}.` : 'The order changed after the preview.';
+}

@@ -76,7 +76,7 @@ function forModel(name: string, data: any): string {
   if (name === 'get_menu') return `${data.name} ${data.is_open ? 'open' : 'CLOSED'}\n${data.dishes.map(dish).join('\n')}`;
   if (name === 'group_plan') return JSON.stringify({ people: data.people.map((p: any) => p.name), plan: data.plan, problem: data.problem });
   if (name === 'preview_order' || name === 'preview_group_order') {
-    const { confirmation_id, expires_at, ...rest } = data;
+    const { confirmation_id, expires_at, checks, ...rest } = data; // the checks are for the person, and tokens are scarce
     return JSON.stringify(rest);
   }
   return JSON.stringify(data);
@@ -201,7 +201,7 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm, ideas: ReturnType<
     /** Fixed wording from real numbers. The model's own questions and copies of this summary are dropped, so "yes" can only mean this. */
     function askForYes(modelText: string, p: any) {
       chat.pending = p.confirmation_id;
-      emit({ type: 'preview', total: p.total, again: false });
+      emit({ type: 'preview', total: p.total, again: false, checks: p.checks ?? [] });
       const kept = sentences(modelText).filter((s) => !/\?|₹|\brs\b|\breply\b|\bconfirm|\blet me know\b|^note:/i.test(s) && !s.includes(p.restaurant_name)).join(' ').trim();
       const items = p.items.map((i: any) => `${i.for ? `${i.for}: ` : `${i.quantity} x `}${i.name}`).join(', ');
       return `${kept ? `${kept}\n\n` : ''}${items} from ${p.restaurant_name}, ₹${p.total}, about ${p.eta_minutes} minutes, to ${p.address}. ${p.allergens.length ? `Contains ${p.allergens.join(', ').replace('_', ' ')}` : 'It has none of the allergens we track'}.${p.will_ask_twice_because.map((r: string) => ` Note: ${r}`).join('')} Reply yes to place this order.`;

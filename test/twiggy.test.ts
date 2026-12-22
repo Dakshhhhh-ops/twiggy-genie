@@ -5,6 +5,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { createApp } from '../src/app.ts';
 import { isYes, mustSearch, wantsCancel } from '../src/agent.ts';
+import { whatChanged } from '../src/commerce.ts';
 import { openDb } from '../src/db.ts';
 import type { ChatMessage, Llm, Reply, Tool } from '../src/llm.ts';
 import { blockedReason, orderStatus, parseAllergens, statedLimits, type Dish } from '../src/rules.ts';
@@ -417,9 +418,9 @@ const send = (method: string, path: string, token: string, body?: unknown) => fe
 });
 let people = 0;
 /** A signed-up person, and an assistant connected with its own token. */
-async function connected(profile: object = {}) {
+async function connected(profile: object = {}, limits: object = {}) {
   const web = (await (await post('/api/signup', { email: `person${++people}@example.com`, password: 'long enough', diet: 'nonveg', allergens: [], city: 'Bengaluru', ...profile })).json() as any).token as string;
-  const token = (await (await send('POST', '/api/assistants', web, { name: 'Laptop <b>AI</b>' })).json() as any).token as string;
+  const token = (await (await send('POST', '/api/assistants', web, { name: 'Laptop <b>AI</b>', ...limits })).json() as any).token as string;
   const call = async (name: string, args: object = {}) => {
     const { result } = await (await post('/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }, token)).json() as any;
     return { failed: !!result.isError, ...JSON.parse(result.content[0].text) };
@@ -526,7 +527,7 @@ test('approval checks the cart and the allergies again', async () => {
   assert.doesNotMatch(res.message, /preview_order/, 'the person is not told about tools');
   const told = await p.call('place_order', { confirmation_id: changed.id });
   assert.equal(told.error, 'approval_failed');
-  assert.match(told.message, /cart.*changed/);
+  assert.match(told.message, /changed after the preview: Mysore Masala Dosa went from 1 to 2\./);
 
   const rice = pick((d) => d.name.startsWith('Lemon Rice'));
   await p.call('add_to_cart', { dish_id: rice.id, replace_cart: true });
@@ -566,7 +567,7 @@ test('approvals belong to one person, and end when the assistant is disconnected
   assert.equal((await stranger.call('place_order', { confirmation_id: id })).error, 'invalid_confirmation');
   assert.equal((await stranger.call('track_order', { order_id: id })).error, 'not_found');
   const { assistants: [mine] } = await (await send('GET', '/api/assistants', p.web)).json() as any;
-  assert.deepEqual(Object.keys(mine).sort(), ['created_at', 'id', 'name'], 'the token is shown only once');
+  assert.deepEqual(Object.keys(mine).sort(), ['created_at', 'expires_at', 'id', 'max_order', 'name', 'restaurants'], 'the token is shown only once');
   assert.equal((await send('DELETE', `/api/assistants/${mine.id}`, stranger.web)).status, 404);
   assert.equal((await p.waiting()).id, id);
 
@@ -596,4 +597,106 @@ test('contest and page tokens are never held, and contest tokens cannot manage a
   assert.equal((await send('GET', '/api/approvals/events', token)).status, 403);
   const me = await (await send('GET', '/api/me', token)).json() as any;
   assert.deepEqual(Object.keys(me).sort(), ['address', 'allergens', 'budget', 'city', 'diet', 'email', 'id', 'lat', 'lng'], 'unchanged');
+});
+
+// Limits a person sets when connecting an assistant, in the spirit of payment allowances and open mandates.
+
+test('an assistant\'s spending limit is checked before anyone is asked, and again at Approve', async () => {
+  const p = await connected({}, { max_order: 400 });
+  const { assistants: [a] } = await (await send('GET', '/api/assistants', p.web)).json() as any;
+  assert.deepEqual([a.max_order, a.restaurants], [400, null]);
+  const over = await p.ask(2); // 2 x ₹343
+  assert.deepEqual([over.first.error, over.first.message], ['over_assistant_limit', 'The total of ₹686 is above the ₹400 the user allows Laptop <b>AI</b> for one order. Nothing was ordered.']);
+  assert.equal(await p.waiting(), null, 'no request was made');
+  await send('PUT', '/api/assistants', p.web, { ask_first: false });
+  assert.equal((await p.ask(2)).first.error, 'over_assistant_limit', 'also when the person does not want to be asked');
+  await send('PUT', '/api/assistants', p.web, { ask_first: true });
+
+  const ok = await p.ask(1);
+  assert.equal(ok.first.status, 'NEEDS_APPROVAL');
+  const shown = await p.waiting();
+  assert.equal(shown.limits.max_order, 400);
+  await db.query(`UPDATE tokens SET max_order=300 WHERE token_id=$1`, [a.id]); // stands in for any limit that no longer holds
+  const res = await p.approve(ok.id);
+  assert.deepEqual([res.status, res.error], [403, 'over_assistant_limit']);
+  assert.deepEqual(await p.orders(), []);
+});
+
+test('an assistant can be kept to chosen restaurants', async () => {
+  const p = await connected({}, { restaurants: ['r019', 'R019'] });
+  assert.equal((await p.ask()).first.error, 'restaurant_not_allowed'); // the dosa is from R001
+  const { assistants: [a] } = await (await send('GET', '/api/assistants', p.web)).json() as any;
+  assert.deepEqual(a.restaurants, ['R019']);
+  const q = await connected({}, { restaurants: ['R001'] });
+  assert.equal((await q.ask()).first.status, 'NEEDS_APPROVAL');
+});
+
+test('an assistant\'s end date stops it everywhere', async () => {
+  const until = new Date(Date.now() + 86_400_000).toISOString();
+  const p = await connected({}, { until });
+  const { assistants: [a] } = await (await send('GET', '/api/assistants', p.web)).json() as any;
+  assert.equal(new Date(a.expires_at).toISOString(), until);
+  const { id } = await p.ask();
+  await db.query(`UPDATE tokens SET expires_at = now() - interval '1 second' WHERE token_id=$1`, [a.id]);
+  assert.equal((await post('/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/list' }, p.token)).status, 401);
+  assert.equal(await p.waiting(), null);
+  const res = await p.approve(id);
+  assert.deepEqual([res.status, res.error], [409, 'assistant_expired']);
+  assert.deepEqual(await p.orders(), []);
+
+  const web = (await (await post('/api/signup', { email: 'limits@example.com', password: 'long enough', diet: 'veg', allergens: [], city: 'Pune' })).json() as any).token;
+  for (const bad of [{ until: new Date(Date.now() - 1000).toISOString() }, { max_order: 0 }, { restaurants: ['DROP TABLE'] }, { restaurants: [] }])
+    assert.equal((await send('POST', '/api/assistants', web, { name: 'x', ...bad })).status, 400, JSON.stringify(bad));
+});
+
+test('the same cart has the same fingerprint on the card and for the assistant', async () => {
+  const p = await connected();
+  const one = await p.ask(1), again = await p.ask(1), two = await p.ask(2);
+  assert.match(one.first.fingerprint, /^[0-9A-F]{8}$/);
+  assert.equal(one.first.fingerprint, again.first.fingerprint);
+  assert.notEqual(two.first.fingerprint, one.first.fingerprint);
+  assert.equal((await p.waiting()).fingerprint, two.first.fingerprint);
+});
+
+test('a refused order says what changed', async () => {
+  const { call, token } = await mcp({ budget: 500 });
+  const refused = async (change: () => Promise<unknown>) => {
+    const { confirmation_id } = await call('preview_order');
+    await change();
+    const r = await call('place_order', { confirmation_id });
+    assert.equal(r.error, 'cart_changed');
+    return r.message.replace(' Call preview_order and ask the user again.', '');
+  };
+  const me = (body: object) => send('PUT', '/api/me', token, { diet: 'nonveg', allergens: [], city: 'Bengaluru', budget: 500, ...body });
+  await call('add_to_cart', { dish_id: 'D0001' });
+  assert.equal(await refused(() => call('add_to_cart', { dish_id: 'D0001', quantity: 3, mode: 'set' })), 'The order changed after the preview: Mysore Masala Dosa went from 1 to 3.');
+  const other = pick((d) => d.restaurant_id === 'R001' && d.id !== 'D0001');
+  assert.equal(await refused(() => call('add_to_cart', { dish_id: other.id })), `The order changed after the preview: ${other.name} was added.`);
+  assert.equal(await refused(() => call('add_to_cart', { dish_id: other.id, quantity: 0, mode: 'set' })), `The order changed after the preview: ${other.name} was removed.`);
+  assert.equal(await refused(() => me({ address: '12 MG Road' })), 'The order changed after the preview: the address changed from "City centre, Bengaluru" to "12 MG Road".');
+  assert.equal(await refused(() => me({ address: '12 MG Road', budget: 900 })), 'The order changed after the preview: the budget changed from ₹500 to ₹900.');
+});
+
+test('what changed: prices, and previews saved in the old format', () => {
+  const line = { dish_id: 'D1', name: 'Dosa', quantity: 1, unit_price: 100, line_total: 100 };
+  const snap = (unit_price: number) => JSON.stringify({ items: [{ ...line, unit_price }], total: unit_price, address: 'A', lat: 1, lng: 2, budget: null });
+  assert.equal(whatChanged(snap(100), snap(120)), 'The order changed after the preview: Dosa now costs ₹120, not ₹100.');
+  assert.equal(whatChanged(JSON.stringify([[line], 100, 'A', 1, 2, null]), snap(100)), 'The cart, address or budget changed after the preview.');
+});
+
+test('every preview lists the checks the server ran', async () => {
+  const { call } = await mcp({ diet: 'veg', allergens: ['peanut'], budget: 500 });
+  await call('add_to_cart', { dish_id: 'D0001', quantity: 2 });
+  const { checks } = await call('preview_order');
+  assert.deepEqual(checks, [
+    'Allergies: none of yours (peanut) is in any dish. This order contains none of the allergens we track.',
+    'Diet: every dish is allowed for a vegetarian diet.',
+    'Budget: ₹686 is above your ₹500, so you will be asked twice.',
+    'Chaat Hub 1 is open and delivers in Bengaluru.',
+    '₹686 is not above ₹2,000, the most for one yes.',
+    'This yes is good for 10 minutes, for this exact cart only.',
+  ]);
+  const p = await connected();
+  await p.ask(7);
+  assert.match((await p.waiting()).checks.join(' '), /₹2401 is above ₹2,000, so you will be asked twice\./);
 });

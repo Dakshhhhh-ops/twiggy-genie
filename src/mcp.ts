@@ -25,6 +25,7 @@ const Held = Order.partial().extend({
   status: z.enum([...Order.shape.status.options, 'NEEDS_SECOND_CONFIRMATION', 'NEEDS_APPROVAL']), total: z.number(),
   reasons: z.array(z.string()).optional(), confirmation_id: z.string().optional(), expires_at: z.string().optional(),
   approve_at: z.string().optional().describe('The page where the user approves'), message: z.string().optional().describe('Tell this to the user'),
+  fingerprint: z.string().optional().describe('Short code of this exact cart, also shown on the approval card'),
 });
 /** The plain shop, or the one from approvals.ts, whose place and track can also answer NEEDS_APPROVAL. */
 type ToolShop = Omit<Commerce, 'place' | 'track'> & { place(user: User, id: string): Promise<object>; track(user: User, id?: string): Promise<object> };
@@ -98,7 +99,8 @@ export function buildMcpServer(shop: ToolShop, user: User, options: { groups?: b
 
   server.registerTool('preview_order', {
     description: 'Check the cart and get a confirmation_id, valid for 10 minutes and for this exact cart. Show the preview to the user and wait for their yes.',
-    outputSchema: Cart.extend({ allergens: z.array(z.string()).describe('In any dish of this order'), address: z.string(), confirmation_id: z.string(), expires_at: z.string(), will_ask_twice_because: z.array(z.string()) }).shape,
+    outputSchema: Cart.extend({ allergens: z.array(z.string()).describe('In any dish of this order'), address: z.string(), confirmation_id: z.string(), expires_at: z.string(), will_ask_twice_because: z.array(z.string()),
+      checks: z.array(z.string()).describe('What the server checked for this exact cart. Show it next to the question') }).shape,
     annotations: { destructiveHint: false, openWorldHint: false },
   }, () => reply(() => shop.preview(user)));
 

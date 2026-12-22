@@ -4,7 +4,7 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import { z } from 'zod';
 import { createAgent } from './agent.ts';
 import { createApprovals } from './approvals.ts';
-import { assistants, connectAssistant, createUser, login, LoginInput, ProfileInput, revokeAssistant, SignupInput, updateProfile, userFromHeader } from './auth.ts';
+import { AssistantInput, assistants, connectAssistant, createUser, login, LoginInput, ProfileInput, revokeAssistant, SignupInput, updateProfile, userFromHeader } from './auth.ts';
 import { createCommerce } from './commerce.ts';
 import type { Db } from './db.ts';
 import { createIdeas, type World } from './ideas.ts';
@@ -182,9 +182,9 @@ export async function createApp(db: Db, llm: Llm = createLlm(), world: World = {
   app.get('/api/assistants', async (req, res) => { res.json(await assistants(db, (await person(req)).id)); });
   app.post('/api/assistants', async (req, res) => {
     const user = await person(req);
-    const { name } = z.object({ name: z.string().trim().min(1).max(40) }).parse(req.body);
+    const assistant = AssistantInput.parse(req.body);
     await limit(`connect:${user.id}`, 20, 60);
-    res.status(201).json({ token: await connectAssistant(db, user.id, name) });
+    res.status(201).json({ token: await connectAssistant(db, user.id, assistant) });
   });
   app.put('/api/assistants', async (req, res) => {
     const user = await person(req);

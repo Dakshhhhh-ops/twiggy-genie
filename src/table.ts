@@ -175,7 +175,8 @@ export function createTables(db: Db, restaurants: Map<string, Restaurant>, menus
       return { dish_id: dish.id, name: dish.name, quantity: 1, unit_price: dish.price, line_total: dish.price, for: who.name };
     });
     const cart = { restaurant_id: best.restaurant.id, restaurant_name: best.restaurant.name, items, total: best.total, eta_minutes: best.eta as number | null };
-    return { cart, snapshot: JSON.stringify([t.code, t.people.map((p) => p.id), items, best.total, host.address, host.lat, host.lng]) };
+    const people = t.people.map((p) => ({ id: p.id, name: p.name }));
+    return { cart, snapshot: JSON.stringify({ table: t.code, people, items, total: best.total, address: host.address, lat: host.lat, lng: host.lng }) };
   }
   const close = (code: string, orderId: string, q: Queryable) => q.query('UPDATE tables SET order_id=$2, version=version+1 WHERE code=$1', [code, orderId]);
 

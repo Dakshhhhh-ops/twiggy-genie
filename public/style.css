@@ -52,7 +52,21 @@ header strong { font-size: 21px; letter-spacing: -.02em; }
 .trace ol { margin: 8px 0 0; padding-left: 22px; }
 .trace code { font: 13px/1.5 ui-monospace, Consolas, monospace; color: var(--ink); overflow-wrap: anywhere; }
 .trace .bad { color: var(--red); }
-.confirm { display: flex; gap: 8px; }
+.confirm { display: grid; gap: 10px; max-width: 62ch; }
+.checks { font-size: 15px; background: var(--wash); border-radius: 12px; padding: 10px 14px; }
+.checks summary { cursor: pointer; font-weight: 600; }
+.checks ul { margin: 6px 0 0; padding-left: 20px; }
+.checks li::marker { content: '✓  '; color: var(--green); font-weight: 700; }
+.tour { border: 2px solid var(--ink); border-radius: 14px; padding: 14px 16px; }
+.tour h2 { font-size: 19px; margin: 0; }
+.tour p { margin: 4px 0 8px; color: var(--muted); }
+.tour ol { margin: 0 0 10px; padding-left: 22px; display: grid; gap: 6px; }
+.tour li button { text-align: left; padding: 6px 12px; }
+.tour a { color: var(--ink); }
+.test-account { background: var(--yellow); border-radius: 18px; padding: 18px 22px; margin: 0 0 18px; }
+.test-account .primary { width: 100%; padding-block: 12px; background: var(--ink); border-color: var(--ink); }
+.test-account p { margin: 8px 0 0; }
+.test-account .bad:empty { display: none; }
 #ideas { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 24px 14px; }
 #ideas:empty { display: none; }
 #ideas p { width: 100%; margin: 0; }
@@ -108,13 +122,22 @@ aside p { margin: 2px 0 0; color: var(--muted); }
 #assistants p { margin: 8px 0 16px; }
 #assistants .check { margin-bottom: 16px; }
 #assistants .check input { accent-color: var(--green); }
-#assistants .row { display: flex; gap: 8px; margin-top: 5px; }
-#assistants .row button { flex: none; }
 #new-token { display: grid; gap: 12px; justify-items: start; margin-top: 16px; padding: 14px; background: var(--wash); border-radius: 10px; }
 #new-token p { margin: 0; }
 #new-token label { width: 100%; }
 #assistant-list { list-style: none; margin: 16px 0; padding: 0; }
 #assistant-list span { min-width: 0; overflow-wrap: anywhere; }
+#assistant-list small { display: block; color: var(--muted); font-size: 14px; }
+#connect { display: grid; gap: 10px; }
+#connect .limits { gap: 10px; }
+#connect legend { font-weight: 500; padding: 0; margin-bottom: 4px; }
+#connect summary { cursor: pointer; font-weight: 500; }
+#restaurant-choices { margin-top: 8px; max-height: 40vh; overflow-y: auto; }
+#restaurant-choices label { font-weight: 400; font-size: 15px; }
+#restaurant-choices label:has(:checked) { background: var(--wash); border-color: var(--green); color: var(--ink); }
+#restaurant-choices input { accent-color: var(--green); }
+#approval .checks { margin-bottom: 4px; }
+#plan .checks { background: var(--paper); color: var(--ink); }
 #assistant-list button { flex: none; }
 #assistant-list li { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px dashed var(--line); }
 

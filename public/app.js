@@ -1,6 +1,6 @@
 import { setUpApprovals } from './approvals.js';
 import { canListen, canSpeak, finishListening, hush, listen, listening, speak } from './voice.js';
-import { el, events } from './lib.js';
+import { checkList, el, events } from './lib.js';
 
 const $ = (id) => document.getElementById(id);
 const DIETS = { veg: 'Vegetarian', jain: 'Jain', eggetarian: 'Eggetarian', nonveg: 'Non-vegetarian' };
@@ -111,7 +111,7 @@ async function openShop() {
 
 // Orders an outside assistant asks for
 
-const approvals = setUpApprovals({ el, api, json, events, onOrder: async (order) => {
+const approvals = setUpApprovals({ el, api, json, events, checkList, onOrder: async (order) => {
   track(order);
   bubble('assistant', `Approved. Order placed with ${order.restaurant_name}: ₹${order.total}.`);
   showCart(await json('/api/cart'));
@@ -172,9 +172,9 @@ async function send(text) {
   if (n) label.textContent = `${n} tool call${n > 1 ? 's' : ''}`;
   else trace.remove();
   if (preview) {
-    $('log').append(el('div', { className: 'confirm' },
+    $('log').append(el('div', { className: 'confirm' }, checkList(preview.checks), el('div', { className: 'actions' },
       el('button', { className: 'primary', textContent: `Yes, order for ₹${preview.total}`, onclick: () => send('yes') }),
-      el('button', { textContent: 'Not yet', onclick: (e) => { e.target.parentNode.remove(); $('message').focus(); } })));
+      el('button', { textContent: 'Not yet', onclick: (e) => { e.target.closest('.confirm').remove(); $('message').focus(); } }))));
   }
   if (tableCode) $('log').append(el('a', { className: 'open-table', href: `table.html#${tableCode}`, textContent: 'Open the table and share it' }));
   down();

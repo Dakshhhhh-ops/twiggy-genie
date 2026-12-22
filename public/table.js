@@ -1,4 +1,4 @@
-import { el, events } from './lib.js';
+import { checkList, el, events } from './lib.js';
 
 const $ = (id) => document.getElementById(id);
 const STAGES = { PLACED: 'Placed', ACCEPTED: 'Accepted', PREPARING: 'Being prepared', OUT_FOR_DELIVERY: 'Out for delivery', DELIVERED: 'Delivered', CANCELLED: 'Cancelled' };
@@ -59,7 +59,7 @@ const working = (r) => el('p', { textContent: [
 function hostButtons(t) {
   if (!asking) return el('div', { className: 'actions' }, el('button', { className: 'primary', textContent: `Review the order for ${people(t.people.length)}`, onclick: review }));
   return el('div', { className: 'ask' },
-    el('p', { textContent: asking.text }),
+    el('p', { textContent: asking.text }), checkList(asking.checks),
     el('div', { className: 'actions' }, el('button', { className: 'primary', textContent: `Yes, order for ₹${asking.total}`, onclick: place }), el('button', { textContent: 'Not yet', onclick: () => { asking = null; show(shown); } })));
 }
 const attempt = (run) => async (e) => {
@@ -68,7 +68,7 @@ const attempt = (run) => async (e) => {
 };
 const review = attempt(async () => {
   const p = await (await api(`${url}/preview`, { method: 'POST' })).json();
-  asking = { id: p.confirmation_id, total: p.total, text: `To ${p.address}, in about ${p.eta_minutes} minutes. You pay for everyone.` };
+  asking = { id: p.confirmation_id, total: p.total, checks: p.checks, text: `To ${p.address}, in about ${p.eta_minutes} minutes. You pay for everyone.` };
   show(shown);
 });
 const place = attempt(async () => {

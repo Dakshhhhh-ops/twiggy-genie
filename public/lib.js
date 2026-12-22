@@ -13,3 +13,6 @@ export async function* events(res) {
     for (const p of parts) yield JSON.parse(p.slice(6));
   }
 }
+/** The checks the server ran for this exact cart, shown next to every yes. The text comes from server code, not the model. */
+export const checkList = (checks = []) => (checks.length ? el('details', { className: 'checks', open: true },
+  el('summary', { textContent: 'Checked by Twiggy for this cart' }), el('ul', {}, ...checks.map((c) => el('li', { textContent: c })))) : '');

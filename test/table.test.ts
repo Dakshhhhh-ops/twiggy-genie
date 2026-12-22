@@ -197,3 +197,22 @@ test('names stay one line, and only the table sees what was ordered', async () =
   assert.deepEqual([outsider.order, outsider.closed], [null, true]);
   assert.equal((await call('POST', '/api/orders', { token, body: { confirmation_id: 'x\u0000' } })).error, 'invalid_confirmation');
 });
+
+test('a refused group order names who joined or left, and the review lists the checks', async () => {
+  await db.query('DELETE FROM hits'); // every test here comes from one address, so the join limit is spent
+  const token = await host();
+  const { url, keys, code } = await table(token, [guest('Asha'), guest('Ben')]);
+  const refused = async (change: () => Promise<unknown>) => {
+    const { confirmation_id } = await call('POST', `${url}/preview`, { token });
+    await change();
+    const r = await call('POST', '/api/orders', { token, body: { confirmation_id } });
+    assert.equal(r.error, 'cart_changed');
+    return r.message as string;
+  };
+  assert.match(await refused(() => call('PUT', `/api/tables/${code}/me`, { body: guest('Late') })), /^The order changed after the preview: Late joined the table; .* for Late was added\./);
+  const people = (await call('GET', url, { token })).people;
+  assert.match(await refused(() => call('DELETE', `${url}/people/${people.find((p: any) => p.name === 'Ben').id}`, { key: keys[1] })), /Ben left the table; .* for Ben was removed\./);
+  const { checks } = await call('POST', `${url}/preview`, { token });
+  assert.equal(checks[0], 'Allergies and diet: each dish was checked against the person it is for.');
+  assert.match(checks.at(-1), /10 minutes/);
+});

@@ -57,7 +57,7 @@ The model usually searches first; that step is left out here. The second yes is 
 | Table | Purpose |
 |---|---|
 | `users` | Login, address, diet, allergens, budget, "ask me before an assistant orders" |
-| `tokens` | SHA-256 hash of each bearer token, its user, 60-day expiry, scope (web, assistant or eval) and the assistant's name |
+| `tokens` | SHA-256 hash of each bearer token, its user, expiry (60 days at most), scope (web, assistant or eval), and for an assistant its name, most for one order and allowed restaurants |
 | `restaurants`, `dishes` | Seed catalogue |
 | `cart_items` | One cart per user |
 | `confirmations` | Snapshot, step (1 or 2), expiry, used or not |
@@ -68,7 +68,11 @@ The model usually searches first; that step is left out here. The second yes is 
 | `confirmations.table_code` | Set when a confirmation is for a group order, so `place` re-solves that table instead of reading a cart |
 | `hits` | Rate-limit counters, shared by all server instances |
 
-**Why a confirmation stores a snapshot.** It holds the dishes, quantities, prices, total, address and budget at the time of the preview. `place_order` builds the same text from the current cart and compares them. If they differ, nothing is ordered. A bare "confirmed" flag could approve a cart that changed afterwards.
+**Why a confirmation stores a snapshot.** It holds the dishes, quantities, prices, total, address and budget at the time of the preview (for a table, also who is seated). `place_order` builds the same text from the current cart and compares them. If they differ, nothing is ordered. A bare "confirmed" flag could approve a cart that changed afterwards.
+
+The error code stays `cart_changed`, but `whatChanged` in `commerce.ts` compares the two snapshots and names the difference: "Mysore Masala Dosa went from 1 to 3", "the address changed", "the budget changed from ₹500 to ₹900", "Late joined the table". A snapshot saved before this format existed still compares as plain text, and its message falls back to the old general one.
+
+**What the person sees next to every yes.** `preview_order` also returns `checks`: short lines written by `commerce.ts` from the checks it has just passed for this cart (allergens against the profile and what the order contains, diet, restaurant open and in the city, budget, the ₹2,000 rule, how long the yes is valid). The chat, the approval card and the group review show them beside the button. The model never writes them, and Genie removes them from what the model reads, to save tokens.
 
 An id works once, for one user, for 10 minutes. A lock on the user's row makes simultaneous requests wait their turn, so three clicks place one order. Placing an order also uses up every older id of that user.
 
@@ -102,6 +106,20 @@ External assistants do get `place_order`, because the contest contract needs it 
 - Each tap says which of the two questions it answers, so a double tap cannot answer both.
 - There is one open request per user, because there is one cart. At most 10 can be made in 10 minutes, so an assistant cannot wear the user down.
 - Disconnecting an assistant deletes its token and, with it, its requests.
+- Each card shows a cart code: the first 8 hex characters of the SHA-256 of the snapshot. The assistant gets the same `fingerprint` in `NEEDS_APPROVAL`, so a person can tell that two requests are the same cart. It is a label for people, not a security check.
+
+## Limits for a connected assistant
+
+When connecting an assistant, the person may set the most it may spend on one order, an end date, and the restaurants it may order from. Nothing is limited unless they set it. `assertWithin` in `approvals.ts` checks the limits on every `place_order` from that token before any approval request is made (also when "ask me first" is off), and again when the person taps Approve. Errors: `over_assistant_limit`, `restaurant_not_allowed`, `assistant_expired`. The end date is the token's own expiry, so after it the token gets 401 everywhere and a waiting card disappears.
+
+Agentic payment protocols describe the same idea. We borrowed the shape, not the protocols:
+
+| Published design | What it says | Ours |
+|---|---|---|
+| [Agentic Commerce Protocol, delegated payment](https://agenticcommerce.dev/docs/reference/payments): the allowance | `max_amount`: "Maximum charge amount in minor units"; `expires_at`: "ISO 8601 timestamp when this allowance expires"; `merchant_id`: "Unique identifier for the merchant authorized to use this token". "The token enforces temporal and monetary limits on payment usage." | `max_order` in rupees, the token's `expires_at`, and a list of restaurant ids instead of one merchant. The allowance's `reason` is "currently only one_time"; ours holds for every order until the end date |
+| [AP2 specification](https://ap2-protocol.org/ap2/specification/): open mandates, human not present | "The User sees and approves a set of constraints over what closed Checkout and Payment would meet their intent." "Constraints in these Mandates allow the verifier to verify that the Checkout and Payment match the User's intent." It recommends the smallest `exp` "that will allow the Shopping Agent to complete the assigned task." | The dialog is where the person sets the constraints; the server is the verifier and checks each order against them. The page names no constraint types such as amounts or merchants, so the mapping of ours onto it is our reading |
+
+What we do not do: no money moves, there is no payment method, nothing is signed. AP2 mandates are signed (it "specifies the use of `SD-JWT`s"), and an ACP allowance belongs to a payment token held by a payment provider. Our limits are rows in our own database, checked by our own server, so they protect against a careless or tricked assistant, not against someone who controls our server.
 
 ## Ask or act
 

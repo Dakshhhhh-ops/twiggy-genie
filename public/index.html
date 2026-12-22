@@ -105,7 +105,19 @@
       <label class="check"><input type="checkbox" id="ask-first"> Ask me before an assistant orders</label>
       <form id="connect">
         <label for="assistant-name">Name</label>
-        <div class="row"><input id="assistant-name" required maxlength="40" autocomplete="off" placeholder="My laptop assistant"><button class="primary">Create token</button></div>
+        <input id="assistant-name" required maxlength="40" autocomplete="off" placeholder="My laptop assistant">
+        <fieldset class="limits">
+          <legend>Limits, all optional</legend>
+          <div class="pair">
+            <label>Most for one order (₹) <input id="max-order" type="number" min="1" max="100000" step="1" inputmode="numeric" placeholder="No limit"></label>
+            <label>Works until <input id="until" type="date"></label>
+          </div>
+          <details id="choose-restaurants">
+            <summary>Only from these restaurants</summary>
+            <div id="restaurant-choices" class="allergens" role="group" aria-label="Restaurants this assistant may order from"></div>
+          </details>
+        </fieldset>
+        <button class="primary">Create token</button>
       </form>
       <div id="new-token" hidden>
         <p role="status"><strong>Copy this token now.</strong> It is not shown again.</p>

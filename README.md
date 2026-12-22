@@ -63,6 +63,8 @@ Use the token as `Authorization: Bearer <token>` on `/mcp` (Streamable HTTP). To
 Sign up on the page, open **Assistants** and create a token. That token works only on `/mcp`. When the assistant calls `place_order`, nothing is ordered:
 it gets `NEEDS_APPROVAL`, and you approve or decline on the page. "Ask me before an assistant orders" is on until you turn it off there.
 Test tokens from `/api/eval/token` are never held for approval.
+You can also give it limits: the most for one order, an end date, and which restaurants it may use. The server refuses anything outside them before you are asked,
+and checks again when you tap Approve. Each request shows a short cart code; the assistant gets the same code.
 
 ## How Genie decides
 

@@ -1,9 +1,19 @@
 // Orders that an outside assistant asked for: the request card, and the dialog that connects assistants.
 const $ = (id) => document.getElementById(id);
+const day = (iso) => new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
 
-/** `el`, `api`, `json` and `events` come from app.js. `onOrder` runs after an approval has placed an order. */
-export function setUpApprovals({ el, api, json, events, onOrder }) {
-  let watching = null, clock = null;
+/** An assistant's limits in words. `names` turns restaurant ids into names when the page knows them. */
+function limitsText({ max_order, restaurants, expires_at }, names = new Map()) {
+  return [
+    max_order ? `up to ₹${max_order} an order` : 'no amount limit',
+    restaurants ? `only from ${restaurants.map((id) => names.get(id) ?? id).join(', ')}` : 'any restaurant',
+    `until ${day(expires_at)}`,
+  ].join(', ');
+}
+
+/** `el`, `api`, `json`, `events` and `checkList` come from app.js. `onOrder` runs after an approval has placed an order. */
+export function setUpApprovals({ el, api, json, events, checkList, onOrder }) {
+  let watching = null, clock = null, names = new Map();
   const card = $('approval'), title = document.title;
   const say = (text) => { $('approval-news').textContent = text; }; // read out by screen readers
 
@@ -58,8 +68,10 @@ export function setUpApprovals({ el, api, json, events, onOrder }) {
         ['Contains', request.allergens.join(', ').replaceAll('_', ' ') || 'none of the allergens we track'],
         ['From', `${request.restaurant_name}, about ${request.eta_minutes} minutes`],
         ['To', request.address], ['Asked by', request.assistant],
+        ...(request.limits ? [['Its limits', limitsText(request.limits, names)]] : []),
+        ...(request.fingerprint ? [['Cart code', request.fingerprint]] : []), // the assistant gets the same code, so two requests can be compared
       ].flatMap(([name, value]) => [el('dt', { textContent: name }), el('dd', { textContent: value })])),
-      left, problem, el('div', { className: 'actions' }, decline, approve));
+      checkList(request.checks), left, problem, el('div', { className: 'actions' }, decline, approve));
     tick();
     clock = setInterval(tick, 1000);
     document.title = `Approve ₹${request.total}? ${title}`;
@@ -98,7 +110,7 @@ export function setUpApprovals({ el, api, json, events, onOrder }) {
   function list({ ask_first, assistants }) {
     $('ask-first').checked = ask_first;
     $('assistant-list').replaceChildren(...assistants.map((a) => el('li', {},
-      el('span', { textContent: `${a.name}, connected ${new Date(a.created_at).toLocaleDateString()}` }),
+      el('span', {}, `${a.name}, connected ${day(a.created_at)}`, el('small', { textContent: limitsText(a, names) })),
       el('button', { textContent: 'Disconnect', ariaLabel: `Disconnect ${a.name}`, onclick: () => attempt(async () => {
         await api(`/api/assistants/${a.id}`, { method: 'DELETE' });
         await refresh();
@@ -119,15 +131,29 @@ export function setUpApprovals({ el, api, json, events, onOrder }) {
     $('new-token-value').value = '';
     $('assistants-guest').hidden = !guest;
     $('assistants-body').hidden = guest;
+    $('until').min = new Date().toISOString().slice(0, 10);
     $('assistants').showModal();
-    if (!guest) attempt(refresh);
+    if (!guest) attempt(async () => { await restaurants(); await refresh(); });
   });
+  /** The restaurants that deliver to this user, to pick from. Loaded once. */
+  async function restaurants() {
+    if (names.size) return;
+    const found = (await json('/api/restaurants?limit=20')).restaurants;
+    names = new Map(found.map((r) => [r.restaurant_id, r.name]));
+    $('restaurant-choices').replaceChildren(...found.map((r) => el('label', {},
+      el('input', { type: 'checkbox', name: 'restaurant', value: r.restaurant_id }), ` ${r.name}`)));
+  }
   $('close-assistants').addEventListener('click', () => $('assistants').close());
   $('connect').addEventListener('submit', (e) => {
     e.preventDefault();
     attempt(async () => {
-      const { token } = await json('/api/assistants', { method: 'POST', body: { name: $('assistant-name').value } });
-      $('assistant-name').value = '';
+      const chosen = [...document.querySelectorAll('[name=restaurant]:checked')].map((c) => c.value);
+      const until = $('until').value && new Date(`${$('until').value}T23:59:59`).toISOString(); // the end of that day, where the person is
+      const { token } = await json('/api/assistants', { method: 'POST', body: {
+        name: $('assistant-name').value, max_order: Number($('max-order').value) || null, until: until || null, restaurants: chosen.length ? chosen : null,
+      } });
+      $('connect').reset();
+      $('choose-restaurants').open = false; // so the new token is in view
       $('mcp-address').value = `${location.origin}/mcp`;
       $('new-token-value').value = token;
       $('new-token').hidden = false;
@@ -150,6 +176,7 @@ export function setUpApprovals({ el, api, json, events, onOrder }) {
     /** Guests have no account to come back to, so they cannot connect an assistant. */
     async start(user) {
       guest = !user.email;
+      names = new Map(); // this person may live in another city
       if (!guest) await refresh();
     },
     stop,

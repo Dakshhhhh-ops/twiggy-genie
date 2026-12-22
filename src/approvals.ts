@@ -1,10 +1,19 @@
 // An outside assistant can preview an order, but only a tap on our own page can place it.
-import type { User } from './auth.ts';
+import type { AssistantLimits, User } from './auth.ts';
 import type { Commerce } from './commerce.ts';
 import type { Db, Queryable } from './db.ts';
 import { AppError } from './rules.ts';
 
 const MAX_REQUESTS = 10; // in 10 minutes, so an assistant cannot wear the user down with requests
+
+/** The limits the person set when connecting this assistant. Checked before a request is made and again at Approve. */
+function assertWithin(t: AssistantLimits & { name: string | null }, order: { total: number; restaurant_id: string | null; restaurant_name: string | null }) {
+  if (new Date(t.expires_at) <= new Date()) throw new AppError('assistant_expired', `The user's permission for ${t.name} has ended. Nothing was ordered.`, 403);
+  if (t.max_order !== null && order.total > t.max_order)
+    throw new AppError('over_assistant_limit', `The total of ₹${order.total} is above the ₹${t.max_order} the user allows ${t.name} for one order. Nothing was ordered.`, 403);
+  if (t.restaurants && !t.restaurants.includes(order.restaurant_id!))
+    throw new AppError('restaurant_not_allowed', `The user lets ${t.name} order only from restaurants they chose, and ${order.restaurant_name} is not one of them. Nothing was ordered.`, 403);
+}
 
 export function createApprovals(db: Db, shop: Commerce) {
   /** Every change below first locks the user's row, like carts and orders do, so taps and tool calls take turns. */
@@ -14,6 +23,7 @@ export function createApprovals(db: Db, shop: Commerce) {
   /** One request by its id, or the newest. `open` is false once its confirmation is used or expired. */
   const find = async (q: Queryable, user: User, id?: string) => (await q.query(
     `SELECT a.id, a.status, a.reason, a.preview, a.order_id, a.confirmation_id, a.created_at, t.name AS assistant, c.step, c.expires_at,
+       t.max_order, t.restaurants, t.expires_at AS token_expires_at, t.expires_at > now() AS token_live,
        a.status='WAITING' AND NOT c.used AND c.expires_at > now() AS open, extract(epoch FROM c.expires_at - now())::int AS seconds_left
      FROM approvals a JOIN confirmations c ON c.id = a.confirmation_id JOIN tokens t ON t.token_id = a.token_id
      WHERE a.user_id=$1 AND ($2::text IS NULL OR a.id::text=$2) ORDER BY a.created_at DESC LIMIT 1`, [user.id, id ?? null])).rows[0];
@@ -26,6 +36,7 @@ export function createApprovals(db: Db, shop: Commerce) {
   function assertOpen(a: any) {
     if (a.status === 'DECLINED') throw new AppError('declined', 'The user declined this order. Nothing was ordered. Do not ask again unless the user wants to.', 409);
     if (a.status === 'FAILED') throw new AppError('approval_failed', `Nothing was ordered. ${a.reason}`, 409);
+    if (!a.token_live) throw new AppError('assistant_expired', `Your permission for ${a.assistant} has ended, so this request was not ordered.`, 409);
     if (!a.open) throw new AppError('approval_expired', 'This request ran out of time, or another order was placed instead. This one was not ordered. Call preview_order to start again.', 409);
   }
 
@@ -35,7 +46,7 @@ export function createApprovals(db: Db, shop: Commerce) {
     assertOpen(a);
     return {
       status: 'NEEDS_APPROVAL' as const, confirmation_id: a.id as string, total: a.preview.total as number,
-      expires_at: new Date(a.expires_at).toISOString(), approve_at: page,
+      expires_at: new Date(a.expires_at).toISOString(), approve_at: page, fingerprint: a.preview.fingerprint as string | undefined,
       message: `Nothing is ordered yet. Ask the user to open ${page} and approve this order of ₹${a.preview.total} there. ` +
         'You cannot approve it. Afterwards, call place_order again with this same confirmation_id to learn the result.',
     };
@@ -48,9 +59,10 @@ export function createApprovals(db: Db, shop: Commerce) {
       const askFirst = await lock(q, user);
       const known = await find(q, user, id); // before the setting: a request that waits or was declined stays so
       if (known) return answer(q, user, known, page);
+      const preview = await shop.checkConfirmation(q, user, id);
+      assertWithin(user.token!, preview); // before a person is even asked, and also when they turned asking off
       if (!askFirst) return shop.placeIn(q, user, id);
 
-      const preview = await shop.checkConfirmation(q, user, id);
       const { rows } = await q.query(`SELECT count(*)::int AS n FROM approvals WHERE user_id=$1 AND created_at > now() - interval '10 minutes'`, [user.id]);
       if (rows[0].n >= MAX_REQUESTS) throw new AppError('slow_down', 'Too many approval requests. Nothing was ordered. Wait a few minutes.', 429);
       await close(q, user, 'FAILED', 'A newer request replaced it.'); // one cart, so one open request
@@ -70,7 +82,10 @@ export function createApprovals(db: Db, shop: Commerce) {
   /** What the page shows. The assistant's name was typed by the user, so an assistant cannot pretend to be another one. */
   async function waiting(user: User, q: Queryable = db) {
     const a = await find(q, user);
-    return a?.open ? { ...a.preview, id: a.id as string, assistant: a.assistant as string, step: a.step as number, seconds_left: a.seconds_left as number } : null;
+    return a?.open && a.token_live ? {
+      ...a.preview, id: a.id as string, assistant: a.assistant as string, step: a.step as number, seconds_left: a.seconds_left as number,
+      limits: { max_order: a.max_order as number | null, restaurants: a.restaurants as string[] | null, expires_at: new Date(a.token_expires_at).toISOString() },
+    } : null;
   }
 
   /** `step` says which of the two questions the person answered, so a double tap cannot answer both. */
@@ -82,6 +97,7 @@ export function createApprovals(db: Db, shop: Commerce) {
         if (a.status === 'APPROVED') return { waiting: null, order: await shop.track(user, a.order_id, q) };
         assertOpen(a);
         if (a.step !== step) return { waiting: await waiting(user, q), order: null };
+        assertWithin({ name: a.assistant, max_order: a.max_order, restaurants: a.restaurants, expires_at: a.token_expires_at }, a.preview);
         const result = await shop.placeIn(q, user, a.confirmation_id); // every rule is checked again here
         if (result.status === 'NEEDS_SECOND_CONFIRMATION') {
           await q.query('UPDATE approvals SET confirmation_id=$2 WHERE id=$1', [a.id, result.confirmation_id]);
