@@ -36,7 +36,9 @@ export async function createApp(db: Db, llm: Llm = createLlm(), world: World = {
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
   // No other site may show our page in a frame and trick someone into tapping Approve. vercel.json repeats this for its static files.
-  app.use((_req, res, next) => { res.set({ 'X-Frame-Options': 'DENY', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' }); next(); });
+  // The pages load their own scripts and one font from Google, and nothing else. A script injected into the page could then load nothing and send nothing elsewhere.
+  const CSP = "default-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+  app.use((_req, res, next) => { res.set({ 'X-Frame-Options': 'DENY', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Content-Security-Policy': CSP }); next(); });
   app.use(express.static(fileURLToPath(new URL('../public', import.meta.url)))); // found wherever the server is started from
   app.use(express.json({ limit: '100kb' }));
   // Half of an emoji (a lone surrogate) cannot be stored. It is refused here, once, with a clear message.
@@ -104,7 +106,10 @@ export async function createApp(db: Db, llm: Llm = createLlm(), world: World = {
   const profile = async (req: Request) => { const { token, ...rest } = await me(req); return rest; };
   app.get('/api/me', async (req, res) => { res.json(await profile(req)); });
   app.put('/api/me', async (req, res) => {
-    await updateProfile(db, (await me(req)).id, ProfileInput.parse(req.body));
+    const user = await me(req);
+    // A profile is replaced whole. Leaving the allergens out must not quietly erase an allergy.
+    if (req.body?.allergens === undefined && req.body?.allergies === undefined) throw new AppError('bad_request', 'Send the whole profile. "allergens" is missing: send [] if there are none.');
+    await updateProfile(db, user.id, ProfileInput.parse(req.body));
     res.json(await profile(req));
   });
 

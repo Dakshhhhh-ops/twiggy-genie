@@ -109,8 +109,8 @@ test('diets, allergies and meals inside the search words are understood', async 
   const asCuisine = await call('search_restaurants', { cuisine: 'Jain' });
   assert.ok(asCuisine.restaurants.length && asCuisine.restaurants.every((r: any) => r.dishes.every((d: any) => d.jain_friendly)));
   assert.ok((await call('search_restaurants', { query: 'dosa no peanuts' })).restaurants.length);
-  const chikki = await call('search_restaurants', { query: 'peanut chikki' });
-  assert.ok(chikki.restaurants.every((r: any) => r.dishes.every((d: any) => d.name.startsWith('Peanut Chikki'))));
+  const chikki = await (await mcp({})).call('search_restaurants', { query: 'peanut chikki' }); // in Bengaluru, where it is sold: Hyderabad has none, and an empty list would pass any check
+  assert.ok(chikki.restaurants.length > 0 && chikki.restaurants.every((r: any) => r.dishes.every((d: any) => d.name.startsWith('Peanut Chikki'))));
 });
 
 test('the cart refuses allergens, diet breaks, closed and far restaurants', async () => {
@@ -574,7 +574,7 @@ test('old previews and a new budget cannot slip an order through', async () => {
   await call('add_to_cart', { dish_id: 'D0001' });
   assert.equal((await call('place_order', { confirmation_id: older.confirmation_id })).error, 'invalid_confirmation');
   const { confirmation_id } = await call('preview_order');
-  await fetch(`${base}/api/me`, { method: 'PUT', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify({ diet: 'nonveg', city: 'Bengaluru', budget: 100 }) });
+  await fetch(`${base}/api/me`, { method: 'PUT', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify({ diet: 'nonveg', allergens: [], city: 'Bengaluru', budget: 100 }) });
   assert.equal((await call('place_order', { confirmation_id })).error, 'cart_changed');
 });
 

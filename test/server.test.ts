@@ -205,3 +205,14 @@ test('an assistant cannot be tied to a restaurant that does not exist, and guest
   assert.equal((await chat(web)).status, 200, 'a person who signed up');
   await db.query(`DELETE FROM hits WHERE key = 'chat-guests'`);
 });
+
+test('changing a profile cannot drop the allergies by leaving them out, and pages may load only our own scripts', async () => {
+  const { token: t } = await token({ allergens: ['peanut'] });
+  const { allergens, ...rest } = PROFILE;
+  assert.equal((await call('PUT', '/api/me', { token: t, body: rest })).status, 400);
+  assert.deepEqual((await call('GET', '/api/me', { token: t })).allergens, ['peanut'], 'still there');
+  assert.deepEqual((await call('PUT', '/api/me', { token: t, body: { ...rest, allergens: [] } })).allergens, [], 'an empty list is a real answer');
+  const policy = (await call('GET', '/api/health')).headers.get('content-security-policy');
+  assert.match(policy, /default-src 'self'/);
+  assert.doesNotMatch(policy, /unsafe-inline|unsafe-eval/);
+});
