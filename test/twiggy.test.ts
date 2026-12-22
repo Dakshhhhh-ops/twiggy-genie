@@ -12,12 +12,15 @@ import { openDb } from '../src/db.ts';
 import type { ChatMessage, Llm, Reply, Tool } from '../src/llm.ts';
 import { blockedReason, orderStatus, parseAllergens, statedLimits, unclearFoods, type Dish } from '../src/rules.ts';
 
+type Script = Partial<Reply> & { wait?: Promise<unknown> }; // wait: the model answers only after this
 const db = await openDb();
-const script: Partial<Reply>[] = []; // what the fake model says next
+const script: Script[] = []; // what the fake model says next
 const seen: { messages: ChatMessage[]; tools: Tool[] }[] = [];
 const fakeLlm: Llm = async (messages, tools, onText) => {
   seen.push({ messages: [...messages], tools });
-  const reply = { content: '', ...script.shift() };
+  const { wait, ...next } = script.shift() ?? {};
+  const reply = { content: '', ...next };
+  await wait;
   for (let i = 0; i < reply.content.length; i += 7) onText(reply.content.slice(i, i + 7)); // streamed in small pieces, as a real model does
   return reply;
 };
@@ -190,7 +193,7 @@ test('sign up, log in and bad input', async () => {
 });
 
 const use = (name: string, args: object = {}): Partial<Reply> => ({ tool_calls: [{ id: 'c1', type: 'function', function: { name, arguments: JSON.stringify(args) } }] });
-async function say(token: string, message: string | { message: string; confirm_total?: number }, ...replies: Partial<Reply>[]) {
+async function say(token: string, message: string | { message: string; confirm_total?: number }, ...replies: Script[]) {
   script.splice(0, Infinity, ...replies);
   const body = await (await post('/api/chat', typeof message === 'string' ? { message } : message, token)).text();
   const events = body.split('\n').filter((l) => l.startsWith('data: ')).map((l) => JSON.parse(l.slice(6)));
@@ -330,6 +333,27 @@ test('the preview names allergens, and overlapping messages keep the limit', asy
   await Promise.all(['I am allergic to fish and peanuts', 'hello there'].map((message) => post('/api/chat', { message }, token).then((r) => r.text())));
   const after = await say(token, 'one more lemon rice', use('add_to_cart', { dish_id: rice.id }), { content: 'It has peanut.' });
   assert.ok(after.events.some((e) => e.type === 'tool_result' && !e.ok), 'blocked');
+});
+
+test('of two messages sent together one is answered and the other is asked for again', async () => {
+  const { token } = await mcp({});
+  const history = async () => (await (await fetch(`${base}/api/chat`, { headers: { authorization: `Bearer ${token}` } })).json() as any).messages.map((m: any) => m.content);
+  const during = async (other: () => Promise<unknown>) => {
+    let go!: (v?: unknown) => void;
+    const calls = seen.length, slow = say(token, 'a dosa', { wait: new Promise((r) => { go = r; }), ...use('add_to_cart', { dish_id: 'D0001' }) }, { content: 'Crisp.' });
+    while (seen.length === calls) await new Promise((r) => setTimeout(r, 5)); // the slow message has reached the model
+    const rest = script.splice(0, Infinity);
+    await other();
+    script.push(...rest);
+    go();
+    return slow;
+  };
+  const lost = await during(() => say(token, 'hello', { content: 'Hi there.' }));
+  assert.equal(lost.events.find((e) => e.type === 'error').message, 'Another message was being answered. Please send that again.');
+  assert.ok(!lost.events.some((e) => e.type === 'preview' || e.type === 'message'), 'no question is shown that a yes could not answer');
+  assert.deepEqual(await history(), ['hello', 'Hi there.']);
+  await during(() => fetch(`${base}/api/chat`, { method: 'DELETE', headers: { authorization: `Bearer ${token}` } }));
+  assert.deepEqual(await history(), [], 'a new chat stays new');
 });
 
 test('code decides when there is enough to search on', () => {

@@ -7,7 +7,7 @@ import { wantsIdeas, type createIdeas } from './ideas.ts';
 import type { ChatMessage, Llm } from './llm.ts';
 import { buildMcpServer } from './mcp.ts';
 import { plain } from './hinglish.ts';
-import { foodsNamed, statedLimits, stricter, unclearFoods, type Allergen, type Limits } from './rules.ts';
+import { AppError, foodsNamed, statedLimits, stricter, unclearFoods, type Allergen, type Limits } from './rules.ts';
 
 export type Emit = (event: { type: string; [k: string]: unknown }) => void;
 /** The question code asked last. Only the very next message can answer it, and code reads that answer. */
@@ -15,7 +15,7 @@ type Waiting =
   | { for: 'order'; preview: any; again: boolean } // the preview as shown; again: this is the second question
   | { for: 'cancel'; order_id: string }
   | { for: 'food'; foods: Allergen[]; message: string }; // message: the request to go on with after the answer
-interface Chat { messages: ChatMessage[]; waiting: Waiting | null; limits: Limits }
+interface Chat { messages: ChatMessage[]; waiting: Waiting | null; limits: Limits; version: number }
 
 const MAX_STEPS = 6, MAX_CALLS = 8; // model replies in one turn, and tool calls run from one reply
 const CANCELLABLE = ['PLACED', 'ACCEPTED']; // cancel_order checks this again
@@ -158,13 +158,13 @@ function forModel(name: string, { address, ...data }: any): string {
 
 export function createAgent(db: Db, shop: Commerce, llm: Llm, ideas: ReturnType<typeof createIdeas>) {
   async function load(userId: string): Promise<Chat> {
-    const { rows } = await db.query('SELECT messages, waiting, limits FROM chats WHERE user_id=$1', [userId]);
-    return rows[0] ?? { messages: [], waiting: null, limits: { allergens: [] } };
+    const { rows } = await db.query('SELECT messages, waiting, limits, version FROM chats WHERE user_id=$1', [userId]);
+    return rows[0] ?? { messages: [], waiting: null, limits: { allergens: [] }, version: 0 };
   }
-  const save = (userId: string, c: Chat) => db.query(
-    `INSERT INTO chats (user_id, messages, waiting, limits) VALUES ($1,$2::text::jsonb,$3::text::jsonb,$4::text::jsonb)
-     ON CONFLICT (user_id) DO UPDATE SET messages=excluded.messages, waiting=excluded.waiting`,
-    [userId, JSON.stringify(c.messages), JSON.stringify(c.waiting), JSON.stringify(c.limits)]);
+  /** False when another message, or "New chat", changed the chat since it was loaded: then nothing is written. The limits are saved by changeLimits. */
+  const save = async (userId: string, c: Chat) => (await db.query(
+    'UPDATE chats SET messages=$2::text::jsonb, waiting=$3::text::jsonb, version=version+1 WHERE user_id=$1 AND version=$4 RETURNING version',
+    [userId, JSON.stringify(c.messages), JSON.stringify(c.waiting), c.version])).rows.length > 0;
 
   /** Saved before the model runs and under a lock, so two messages sent together cannot lose an allergy. */
   const changeLimits = (userId: string, change: (now: Limits) => Limits) => db.tx(async (q) => {
@@ -180,7 +180,8 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm, ideas: ReturnType<
     .filter((m) => (m.role === 'user' || (m.role === 'assistant' && !m.tool_calls)) && m.content) // text beside a tool call was a working note, and may claim an order
     .map((m) => ({ role: m.role, content: (m.role === 'assistant' && m.shown) || m.content }));
   const messages = async (userId: string) => (await load(userId)).messages;
-  const reset = (userId: string) => db.query('DELETE FROM chats WHERE user_id=$1', [userId]);
+  /** Emptied, not deleted: the version must go up, or a reply still being written would bring the old chat back. */
+  const reset = (userId: string) => db.query(`UPDATE chats SET messages='[]', waiting=NULL, limits='{"allergens":[]}', version=version+1 WHERE user_id=$1`, [userId]);
 
   async function turn(account: User, text: string, emit: Emit, confirmTotal?: number) {
     const chat = await load(account.id);
@@ -221,15 +222,18 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm, ideas: ReturnType<
       emit({ type: 'tool_result', name, ok: !r.isError, summary: r.isError ? readError(raw) : summary(name, r.structuredContent) });
       return { ok: !r.isError, data: r.structuredContent, raw };
     };
+    const answer: Parameters<Emit>[0][] = []; // shown only after the chat is saved, so nobody is asked a question that the server has forgotten
+    let acted = false; // an order was placed or cancelled, which is true whether or not the chat could be saved
     const say = (text: string, model = text) => {
       const content = note + text;
       chat.messages.push({ role: 'assistant', content: model, ...(model !== content && { shown: content }) });
-      emit({ type: 'message', text: content });
+      answer.push({ type: 'message', text: content });
     };
 
     // Emptying a cart needs the user's word: the server refused a second restaurant in an earlier turn, and this message is what they said to it.
     const maySwitch = chat.messages.some((m) => m.role === 'tool' && m.content.includes('"error":"different_restaurant"'));
     chat.messages.push({ role: 'user', content: text });
+    let failure: unknown, saved = false;
     try {
       if (waiting?.for === 'order' && isYes(text)) await order(waiting);
       else if (confirmTotal !== undefined && isYes(text)) say('That preview is no longer open, so nothing was ordered.'); // a button on an old screen
@@ -238,12 +242,14 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm, ideas: ReturnType<
       else if (waiting?.for === 'cancel' && isYes(plain(text).replace(/\bcancel\b/, ''))) await cancel(waiting.order_id); // "yes, cancel it"
       else if (unclear.length) askAboutFood();
       else await think();
-    } finally {
-      chat.messages = trim(chat.messages);
-      await save(user.id, chat);
-      emit({ type: 'cart', cart: await shop.cart(user) });
-      await mcp.close();
-    }
+    } catch (e) { failure = e; }
+    chat.messages = trim(chat.messages);
+    try { saved = await save(user.id, chat); } catch (e) { failure ??= e; } // the first error is the one to report
+    await mcp.close();
+    if (saved || acted) answer.forEach(emit);
+    emit({ type: 'cart', cart: await shop.cart(user) });
+    if (failure) throw failure;
+    if (!saved && !acted) throw new AppError('chat_changed', 'Another message was being answered. Please send that again.', 409);
 
     /** A food named without a clear wish may be an allergy we cannot read, so the model does not run until the user has answered. */
     function askAboutFood() {
@@ -263,7 +269,8 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm, ideas: ReturnType<
         waitForYes({ ...preview, confirmation_id: data.confirmation_id }, true);
         return say(`Please check once more. ${data.reasons.join(' ')} Reply yes again to place it.`);
       }
-      emit({ type: 'order', order: data });
+      acted = true;
+      answer.push({ type: 'order', order: data });
       say(`Order placed with ${data.restaurant_name}: ₹${data.total}, arriving in about ${data.eta_minutes} minutes.`);
     }
 
@@ -275,6 +282,7 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm, ideas: ReturnType<
     }
     async function cancel(order_id: string) {
       const { ok, data, raw } = await call('cancel_order', { order_id });
+      acted = ok;
       say(ok ? `Your order from ${data.restaurant_name} for ₹${data.total} is cancelled.` : `I could not cancel it. ${readError(raw)}`);
     }
 
@@ -334,7 +342,7 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm, ideas: ReturnType<
 
     function waitForYes(preview: any, again: boolean) {
       chat.waiting = { for: 'order', preview, again };
-      emit({ type: 'preview', total: preview.total, again, checks: preview.checks ?? [] });
+      answer.push({ type: 'preview', total: preview.total, again, checks: preview.checks ?? [] });
     }
 
     async function previewed() {
