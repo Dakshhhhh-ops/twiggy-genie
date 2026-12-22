@@ -13,7 +13,7 @@ export interface SearchInput {
 }
 export const REASK_ABOVE = 2000;
 const CONFIRMATION_MINUTES = 10;
-/** Words people put in a search that are never part of a dish name. */
+/** Words people put in a search that are never part of a dish or restaurant name. */
 export const FILLER = new Set(`a an the some any all only just also and or but for with free in at from of on to by near now today tonight
   i im am is are it its that which me my we us our they have has can could would like want need get give bring show find order recommend recommended whatever
   food dish dishes meal meals lunch dinner breakfast snack snacks light something anything item items option options cuisine restaurant restaurants place open
@@ -103,7 +103,8 @@ export async function createCommerce(db: Db) {
     const kind = wordsOf(plain(input.cuisine ?? '')).filter((w) => !FILLER.has(w)).map(singular); // "Chinese food" is "chinese"
     const serves = (r: Restaurant) => kind.every((w) => wordsOf(r.cuisine).map(singular).includes(w)); // whole words, so "Indian" is South and North Indian
     const isCuisine = kind.length > 0 && restaurants.values().some(serves);
-    const asked = plain(`${input.query ?? ''} ${isCuisine ? '' : input.cuisine ?? ''}`).replace(new RegExp(`\\b${user.city.toLowerCase()}\\b`, 'g'), ' '); // every search is in this city anyway // plain() writes every spelling of non-veg as "nonveg"
+    // plain() writes known Hindi words in English and every spelling of non-veg as "nonveg". The user's own city goes, because every search is there anyway.
+    const asked = plain(`${input.query ?? ''} ${isCuisine ? '' : input.cuisine ?? ''}`).replace(new RegExp(`\\b${user.city.toLowerCase()}\\b`, 'g'), ' ');
     // Every restaurant name ends in a number. The full name, as whole words, means that one place; any other number is how many to order.
     const place = restaurants.values().find((r) => ` ${wordsOf(asked).join(' ')} `.includes(` ${r.name.toLowerCase()} `));
     const said = readQuery(place ? asked.replace(new RegExp(`\\b${wordsOf(place.name).join('\\W+')}\\b`), ' ') : asked);
@@ -168,7 +169,7 @@ export async function createCommerce(db: Db) {
       const unknown = words.filter((w) => !dishes.values().some((d) => searchText(d).includes(w)));
       const foreign = unknown.filter((w) => /[^a-z0-9_]/.test(w));
       if (foreign.length) return `The words "${foreign.join('", "')}" were not understood. Search again with the dish name in English letters, for example "paneer" or "dosa".`;
-      if (unknown.length) return `No dish or restaurant has "${unknown.join('", "')}" in its name. If that describes a mood or a meal, search again without it.`;
+      if (unknown.length) return `No dish or restaurant has "${unknown.join('", "').replaceAll('_', ' ')}" in its name. If that describes a mood or a meal, search again without it.`;
       const reasons = [
         blocked && `${blocked} matching dishes break the user's diet or allergens`,
         filtered && `${filtered} match by name but not the price, time, spice, rating or cuisine filters`,

@@ -55,7 +55,7 @@ export function buildMcpServer(shop: ToolShop, user: User, options: { groups?: b
   server.registerTool('search_restaurants', {
     description: 'Find open restaurants in the user\'s city with dishes that match every filter. The city always comes from the user\'s profile and cannot be set here. Dishes that break the user\'s diet or allergens are left out.',
     inputSchema: {
-      query: z.string().max(100).nullish().describe('Words from a dish or restaurant name in English letters, e.g. "paneer biryani" or "biryani without chicken". Every word must match, so search for one dish at a time. Use the filters for everything else.'),
+      query: z.string().max(100).nullish().describe('Words from a dish or restaurant name in English letters, e.g. "paneer biryani"; "biryani without chicken" works too. Every word must match, so search for one dish at a time. Leave it out for moods and meals such as light, lunch or spicy; use the filters.'),
       cuisine: z.string().max(50).nullish().describe('South Indian, North Indian, Chinese, Street Food, Healthy, Seafood, Biryani or Desserts'),
       diet: Profile.shape.diet.nullish().describe('Narrow further than the profile, for this search only. Spellings such as "vegetarian" and "non-veg" work too. "nonveg" allows every dish; for meat dishes only, write "non-veg" in the query'),
       exclude_allergens: Profile.shape.allergens.describe('Avoid these as well as the profile allergens'),
@@ -69,7 +69,7 @@ export function buildMcpServer(shop: ToolShop, user: User, options: { groups?: b
     },
     outputSchema: {
       restaurants: z.array(Restaurant.extend({
-        matching_dishes: z.number().describe('How many dishes match here. At most the first 5 are in "dishes"; use filters, sort or get_menu for the rest'), 
+        matching_dishes: z.number().describe('How many dishes match here. At most the first 5 are in "dishes"; use filters, sort or get_menu for the rest'),
         dishes: z.array(Dish.extend({ over_budget: z.boolean().optional().describe('This dish alone costs more than user_budget. Left out when no budget is set') })),
       })), total_restaurants: z.number(), dishes_hidden_by_diet_or_allergens: z.number(),
       user_budget: z.number().nullable().describe('For the whole order, in rupees. Above it, the user is asked twice.'),
