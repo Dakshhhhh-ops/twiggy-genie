@@ -113,7 +113,11 @@ test('eval results are served as saved, and a missing file is said plainly', asy
     assert.deepEqual(await evalResults(file), { published: false });
     const run = { id: 4, text: 'something nice', city: 'Delhi', success: false, violations: [], problems: ['did not ask'], reply: 'Hi', toolCalls: 0, ms: 900, usd: null };
     writeFileSync(file, JSON.stringify([{ ...run, models: ['x'], calls: ['y'] }]));
-    assert.deepEqual(await evalResults(file), { published: true, intents: 40, runs: [run] });
+    const shown = await evalResults(file) as any; // the numbers are worked out on the server, so the page and the report cannot disagree
+    assert.equal(shown.published, true);
+    assert.deepEqual(shown.headline[0], ['Intents run', '1 of 40']);
+    assert.deepEqual(shown.failures, [['4. something nice (Delhi)', 'did not ask']]);
+    assert.deepEqual(shown.answers, [['4. something nice', 'Fail', 'Hi']]);
     writeFileSync(file, '[{');
     await assert.rejects(evalResults(file), 'a damaged file is an error, not "not published"');
   } finally { rmSync(dir, { recursive: true }); }
