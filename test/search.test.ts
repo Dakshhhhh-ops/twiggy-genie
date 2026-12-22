@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { after, test } from 'node:test';
 import { createApp } from '../src/app.ts';
-import { FILLER, type Restaurant } from '../src/commerce.ts';
+import { createCommerce, FILLER, type Restaurant } from '../src/commerce.ts';
 import { openDb } from '../src/db.ts';
 import type { Dish } from '../src/rules.ts';
 
@@ -12,7 +12,8 @@ const read = (file: string) => JSON.parse(readFileSync(new URL(`../data/${file}.
 const places: Restaurant[] = read('restaurants'), dishes: Dish[] = read('dishes');
 const shop = new Map(places.map((r) => [r.id, r]));
 
-const http = (await createApp(await openDb(), async () => ({ content: '' }))).listen(0);
+const db = await openDb();
+const http = (await createApp(db, async () => ({ content: '' }))).listen(0);
 await new Promise((r) => http.once('listening', r));
 after(() => http.close());
 const base = `http://localhost:${(http.address() as AddressInfo).port}`;
@@ -145,4 +146,14 @@ test('Hindi words are understood, or the search says they were not', async () =>
     assert.deepEqual(r.restaurants, [], q);
     assert.match(r.note, /not understood.*English letters/, q);
   }
+});
+
+test('a very long search cannot hold up the server', async () => {
+  const { search } = await createCommerce(db);
+  const user = { id: '', email: null, address: '', city: 'Mumbai', lat: 19, lng: 72.8, diet: 'nonveg' as const, allergens: [], budget: null };
+  const query = Array.from({ length: 200 }, (_, i) => `word${String.fromCharCode(97 + (i % 26), 97 + Math.floor(i / 26))}`).join(' ');
+  const start = performance.now();
+  for (let i = 0; i < 10; i++) search(user, { query });
+  assert.ok(performance.now() - start < 3000, 'ten searches of 200 words took 7 seconds when each word rebuilt the text of every dish');
+  assert.equal(search(user, { query: 'biryani '.repeat(200) }).total_restaurants, sellers('Mumbai', named('biryani')).length);
 });

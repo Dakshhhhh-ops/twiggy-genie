@@ -52,8 +52,9 @@ function readQuery(text: string) {
   const isAllergen = (w: string) => namesAllergen(w, [...ALLERGENS]);
   const isName = (w: string) => !FILLER.has(w) && !/^\d+$/.test(w) && !VEG_WORD.test(w) && w !== 'nonveg' && !((said.budget || minutes) && BUDGET_WORDS.test(w)) && !namesAllergen(w, said.allergens);
   return {
-    words: kept.filter(isName).map(singular),
-    without: without.filter((w) => isName(w) && !isAllergen(w)).map(singular),
+    // Each word is looked up in every dish, so repeats go and 8 are enough: no name is that long. Refusals are never cut.
+    words: [...new Set(kept.filter(isName).map(singular))].slice(0, 8),
+    without: [...new Set(without.filter((w) => isName(w) && !isAllergen(w)).map(singular))],
     allergens: [...said.allergens, ...parseAllergens(without.filter(isAllergen))],
     allergic: /\ballergy\b/.test(text),
     diets: [said.diet, veg && !meat ? 'veg' as const : undefined],
@@ -81,8 +82,12 @@ export async function createCommerce(db: Db) {
 
   const restaurantOf = (id: string) => restaurants.get(id.trim().toUpperCase()) ?? fail('not_found', `No restaurant ${id}.`, 404);
   const dishOf = (id: string) => dishes.get(id.trim().toUpperCase()) ?? fail('not_found', `No dish ${id}.`, 404);
-  const dishText = (d: Dish) => `${d.name} ${restaurantOf(d.restaurant_id).cuisine}`.toLowerCase();
-  const fullText = (d: Dish) => `${dishText(d)} ${restaurantOf(d.restaurant_id).name.toLowerCase()}`;
+  // Written once: building this text again for every word of every search could hold up the whole server for seconds.
+  const texts = new Map(dishes.values().map((d) => {
+    const r = restaurantOf(d.restaurant_id), text = `${d.name} ${r.cuisine}`.toLowerCase();
+    return [d.id, { dish: text, full: `${text} ${r.name.toLowerCase()}` }];
+  }));
+  const dishText = (d: Dish) => texts.get(d.id)!.dish, fullText = (d: Dish) => texts.get(d.id)!.full;
   const dishView = (d: Dish) => ({
     dish_id: d.id, name: d.name, veg_type: d.veg_type, jain_friendly: d.jain_friendly, spice_level: d.spice_level,
     allergens: d.allergens, price: d.price, prep_minutes: d.prep_minutes, rating: d.rating,
