@@ -74,3 +74,15 @@ test('a tool call whose number skips one leaves no hole in the list', async () =
   assert.deepEqual(tool_calls!.map((c) => c.function.name), ['view_cart']);
   assert.equal(JSON.stringify(tool_calls).includes('null'), false);
 });
+
+test('the last line counts even without a line break after it', async () => {
+  script = [stream(text('Sure. '), tool(0, 'view_cart', '{}').trimEnd())];
+  const reply = await run();
+  assert.equal(reply.content, 'Sure. ');
+  assert.equal(reply.tool_calls?.[0].function.name, 'view_cart');
+});
+
+test('a data line is read with or without a space after the colon', async () => {
+  script = [stream(text('Hello').replace('data: ', 'data:'), ': a comment\n\n', 'data:[DONE]\n\n')];
+  assert.equal((await run()).content, 'Hello');
+});

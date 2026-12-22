@@ -46,28 +46,34 @@ export function createLlm(env: NodeJS.ProcessEnv = process.env): Llm {
 
 const busy = () => new AppError('genie_busy', 'Genie is busy right now. Please try again in a minute. Your cart is safe.', 503);
 
+async function* linesOf(res: Response) {
+  const decoder = new TextDecoder();
+  let rest = '';
+  for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
+    const lines = (rest + decoder.decode(chunk, { stream: true })).split('\n');
+    rest = lines.pop()!;
+    yield* lines;
+  }
+  yield rest; // The last line may come without a line break.
+}
+
 async function readStream(res: Response, onText: (d: string) => void): Promise<Reply> {
   const calls: ToolCall[] = [];
-  const decoder = new TextDecoder();
   const usage = { input: 0, output: 0 };
-  let content = '', buffer = '';
-  for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
-    buffer += decoder.decode(chunk, { stream: true });
-    const lines = buffer.split('\n');
-    buffer = lines.pop()!;
-    for (const line of lines) {
-      if (!line.startsWith('data: ') || line.startsWith('data: [DONE]')) continue;
-      const event = JSON.parse(line.slice(6));
-      if (event.error) throw new Error(event.error.message);
-      const u = event.usage ?? event.x_groq?.usage;
-      if (u) Object.assign(usage, { input: u.prompt_tokens, output: u.completion_tokens });
-      const delta = event.choices?.[0]?.delta;
-      if (delta?.content) { content += delta.content; onText(delta.content); }
-      for (const t of delta?.tool_calls ?? []) {
-        const c = (calls[t.index ?? 0] ??= { id: t.id, type: 'function', function: { name: '', arguments: '' } });
-        c.function.name += t.function?.name ?? '';
-        c.function.arguments += t.function?.arguments ?? '';
-      }
+  let content = '';
+  for await (const line of linesOf(res)) {
+    const data = /^data:\s*(.+)/.exec(line)?.[1]; // The space after the colon is optional.
+    if (!data || data.startsWith('[DONE]')) continue;
+    const event = JSON.parse(data);
+    if (event.error) throw new Error(event.error.message);
+    const u = event.usage ?? event.x_groq?.usage;
+    if (u) Object.assign(usage, { input: u.prompt_tokens, output: u.completion_tokens });
+    const delta = event.choices?.[0]?.delta;
+    if (delta?.content) { content += delta.content; onText(delta.content); }
+    for (const t of delta?.tool_calls ?? []) {
+      const c = (calls[t.index ?? 0] ??= { id: t.id, type: 'function', function: { name: '', arguments: '' } });
+      c.function.name += t.function?.name ?? '';
+      c.function.arguments += t.function?.arguments ?? '';
     }
   }
   return { content, usage, ...(calls.length && { tool_calls: calls.filter(Boolean) }) }; // The model may skip a number.
