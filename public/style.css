@@ -16,7 +16,7 @@ button:disabled { opacity: .55; cursor: default; }
 input:not([type=checkbox]), select { width: 100%; padding: 10px 12px; border: 1px solid #9fb0a8; border-radius: 10px; background: var(--paper); }
 
 /* Welcome and profile */
-#welcome { max-width: 620px; margin: 0 auto; padding: clamp(28px, 8vh, 88px) 20px 40px; }
+#welcome, #load-error { max-width: 620px; margin: 0 auto; padding: clamp(28px, 8vh, 88px) 20px 40px; }
 h1 { font-size: clamp(38px, 8vw, 62px); line-height: 1.02; letter-spacing: -.03em; margin: 0 0 14px; text-wrap: balance; }
 .lead { font-size: 19px; color: var(--muted); margin: 0 0 28px; max-width: 46ch; }
 #account { background: var(--paper); border-radius: 18px; padding: 22px; display: grid; gap: 18px; }

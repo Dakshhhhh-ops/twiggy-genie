@@ -1,6 +1,6 @@
 import { setUpApprovals } from './approvals.js';
 import { canListen, canSpeak, finishListening, hush, listen, listening, speak } from './voice.js';
-import { checkList, el, events } from './lib.js';
+import { checkList, el, events, once, request } from './lib.js';
 
 const $ = (id) => document.getElementById(id);
 const DIETS = { veg: 'Vegetarian', jain: 'Jain', eggetarian: 'Eggetarian', nonveg: 'Non-vegetarian' };
@@ -14,17 +14,18 @@ let tracking = null;
 let mayConfirm = true; // a yes could place an order now, or we cannot be sure; speech is then never sent without a tap
 let heard = false; // the text in the box was spoken
 
-async function api(path, { method = 'GET', body, signal } = {}) {
-  const res = await fetch(path, {
-    method, signal, body: body && JSON.stringify(body),
-    headers: { ...(body && { 'content-type': 'application/json' }), ...(token && { authorization: `Bearer ${token}` }) },
-  });
-  if (res.ok) return res;
-  const error = await res.json().catch(() => ({}));
-  if (res.status === 401 && user) logout();
-  throw new Error(error.message ?? 'Twiggy could not be reached. Please try again.');
+async function api(path, options) {
+  try { return await request(path, { ...options, headers: token && { authorization: `Bearer ${token}` } }); } catch (err) {
+    if (err.status === 401 && token) { // only this means that the login is no longer good
+      logout();
+      setMode('login');
+      $('form-error').textContent = 'Your login has ended. Please log in again.';
+    }
+    throw err;
+  }
 }
 const json = async (...args) => (await api(...args)).json();
+const showScreen = (id) => ['load-error', 'welcome', 'shop'].forEach((other) => { $(other).hidden = other !== id; });
 
 // Account and profile
 
@@ -42,7 +43,7 @@ function setMode(next) {
 }
 document.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', () => setMode(b.dataset.mode)));
 
-$('account').addEventListener('submit', async (e) => {
+$('account').addEventListener('submit', (e) => {
   e.preventDefault();
   const data = new FormData(e.target);
   const login = { email: data.get('email'), password: data.get('password') };
@@ -50,17 +51,16 @@ $('account').addEventListener('submit', async (e) => {
     city: data.get('city'), diet: data.get('diet'), allergens: data.getAll('allergens'),
     budget: Number(data.get('budget')) || null, address: data.get('address')?.trim() || undefined,
   };
-  $('submit').disabled = true;
-  try {
+  $('form-error').textContent = '';
+  once($('submit'), async () => {
     if (mode === 'edit') await api('/api/me', { method: 'PUT', body: profile });
     else {
       const [path, body] = { guest: ['/api/eval/token', profile], signup: ['/api/signup', { ...login, ...profile }], login: ['/api/login', login] }[mode];
       token = (await json(path, { method: 'POST', body })).token;
       localStorage.setItem('token', token);
     }
-    await openShop();
-  } catch (err) { $('form-error').textContent = err.message; }
-  $('submit').disabled = false;
+    await start();
+  }).catch((err) => { $('form-error').textContent = err.message; });
 });
 
 $('who').addEventListener('click', () => {
@@ -72,24 +72,22 @@ $('who').addEventListener('click', () => {
   f.address.value = user.address.startsWith('City centre, ') ? '' : user.address;
   f.querySelectorAll('[name=allergens]').forEach((c) => { c.checked = user.allergens.includes(c.value); });
   setMode('edit');
-  $('shop').hidden = true;
-  $('welcome').hidden = false;
+  showScreen('welcome');
 });
 $('account').city.addEventListener('change', () => { $('account').address.value = ''; });
 
 // A fresh account for anyone trying the app, judges included, so no two people share a cart.
 // It is a real signup, so the assistants dialog works too. example.com is reserved for examples; the password is never shown.
 const SAMPLE = { city: 'Bengaluru', diet: 'veg', allergens: ['tree_nut'], budget: null };
-$('test-account').addEventListener('click', async (e) => {
-  e.target.disabled = true;
-  try {
+$('test-account').addEventListener('click', (e) => {
+  $('test-error').textContent = '';
+  once(e.target, async () => {
     const id = crypto.randomUUID();
     token = (await json('/api/signup', { method: 'POST', body: { ...SAMPLE, email: `test-${id.slice(0, 13)}@example.com`, password: id } })).token;
     localStorage.setItem('token', token);
-    await openShop();
+    await start();
     showTour();
-  } catch (err) { $('test-error').textContent = err.message; }
-  e.target.disabled = false;
+  }).catch((err) => { $('test-error').textContent = err.message; });
 });
 /** Things worth trying, each one tap away. */
 function showTour() {
@@ -107,7 +105,7 @@ function showTour() {
     el('button', { type: 'button', className: 'close', textContent: 'Hide this list', onclick: () => { tour.remove(); $('message').focus(); } }));
   $('log').prepend(tour);
 }
-$('close-profile').addEventListener('click', () => { $('welcome').hidden = true; $('shop').hidden = false; });
+$('close-profile').addEventListener('click', () => showScreen('shop'));
 
 function logout() {
   tracking?.abort();
@@ -118,26 +116,33 @@ function logout() {
   $('log').replaceChildren();
   $('account').reset();
   setMode('guest');
-  $('shop').hidden = true;
-  $('welcome').hidden = false;
+  showScreen('welcome');
 }
 $('logout').addEventListener('click', logout);
 
+/** Opens the shop. When that fails the login is kept, because the next try may work. */
+async function start() {
+  try { await openShop(); } catch { if (token) showScreen('load-error'); }
+}
+$('retry').addEventListener('click', (e) => once(e.target, start));
 async function openShop() {
   user = await json('/api/me');
-  const [chat, cart, { orders }] = await Promise.all([json('/api/chat'), json('/api/cart'), json('/api/orders')]);
+  const [chat] = await Promise.all([json('/api/chat'), showNow()]);
   $('who').textContent = `${DIETS[user.diet]}, ${user.city}${user.allergens.length ? `, no ${user.allergens.join(', ').replace('_', ' ')}` : ''}`;
-  $('welcome').hidden = true;
-  $('shop').hidden = false;
+  showScreen('shop');
   $('log').replaceChildren();
   chat.messages.forEach((m) => bubble(m.role, m.content));
   if (!chat.messages.length) greet();
   mayConfirm = chat.messages.length > 0; // the saved chat may end in a question the page no longer shows
+  $('message').focus();
+  approvals.start(user).catch((err) => bubble('error', err.message));
+}
+/** The cart and the order on its way, as the server has them now. */
+async function showNow() {
+  const [cart, { orders }] = await Promise.all([json('/api/cart'), json('/api/orders')]);
   showCart(cart);
   $('tracker').replaceChildren();
   if (orders[0] && !['DELIVERED', 'CANCELLED'].includes(orders[0].status)) track(orders[0]);
-  $('message').focus();
-  approvals.start(user).catch((err) => bubble('error', err.message));
 }
 
 // Orders an outside assistant asks for
@@ -172,10 +177,10 @@ function saveOffer() {
   const note = el('input', { maxLength: 300, placeholder: 'What went wrong? (optional)', ariaLabel: 'What went wrong' });
   const form = el('form', {
     hidden: true,
-    onsubmit: (e) => { e.preventDefault(); attempt(async () => {
+    onsubmit: (e) => { e.preventDefault(); attempt(() => once(e.submitter, async () => {
       await json('/api/chat/save', { method: 'POST', body: { note: note.value } });
       box.replaceChildren(el('p', { textContent: 'Saved, thank you. A person will write the right answer for it and add it to our tests.' }));
-    }, box); },
+    }), box); },
   },
   el('p', { textContent: 'This saves your messages, Genie\'s replies, and your diet, allergies, city and budget. Your email, address and phone numbers are removed and your account id is not kept, but other things you typed, such as a name, stay. Your first message may become a public test case.' }),
   note,
@@ -197,16 +202,19 @@ async function send(text) {
   const aloud = heard || $('read-aloud').firstChild.checked;
   stopVoice();
   $('ideas').replaceChildren();
+  const question = document.querySelector('.confirm');
   document.querySelectorAll('.confirm, .save-chat').forEach((c) => c.remove());
-  bubble('user', text);
+  const mine = bubble('user', text);
   const steps = el('ol');
   const label = el('summary', { textContent: 'Thinking' });
   const trace = el('details', { className: 'trace' }, label, steps);
   $('log').append(trace);
-  let reply = null, preview = null, finished = false, tableCode = null;
+  let reply = null, preview = null, arrived = false, finished = false, tableCode = null;
   const down = () => { $('log').scrollTop = $('log').scrollHeight; };
   try {
-    for await (const e of events(await api('/api/chat', { method: 'POST', body: { message: text } }))) {
+    const res = await api('/api/chat', { method: 'POST', body: { message: text } });
+    arrived = true;
+    for await (const e of events(res)) {
       if (e.type === 'text') { reply ??= bubble('assistant', ''); reply.textContent += e.delta; }
       if (e.type === 'tool') {
         reply?.remove(); reply = null; // Text before a tool call was only a working note.
@@ -215,14 +223,25 @@ async function send(text) {
       }
       if (e.type === 'tool_result') steps.lastChild.append(el('div', { textContent: e.summary, className: e.ok ? '' : 'bad' }));
       if (e.type === 'message') { reply ??= bubble('assistant', ''); reply.textContent = e.text; }
-      if (e.type === 'error') { reply?.remove(); reply = bubble('error', e.message); }
+      if (e.type === 'error') { reply?.remove(); reply = bubble('error', e.message); finished = true; }
       if (e.type === 'preview') preview = e;
       if (e.type === 'order') track(e.order);
       if (e.type === 'table') tableCode = e.code;
-      if (e.type === 'cart') { showCart(e.cart); finished = true; } // always the last event
+      if (e.type === 'cart') { showCart(e.cart); finished = true; } // the last event, unless an error follows
       down();
     }
-  } catch (err) { reply = bubble('error', err.message); }
+  } catch (err) {
+    if (!arrived) { // Genie never saw this message, so it goes back to where it was
+      mine.remove();
+      if (question) $('log').append(question);
+      if (!['yes', 'not yet'].includes(text) && !$('message').value) $('message').value = text;
+      reply = bubble('error', err.message);
+    }
+  }
+  if (arrived && !finished) {
+    reply = bubble('error', 'The answer broke off. Try again.');
+    await showNow().catch(() => {}); // the order may have been placed before the answer broke off
+  }
   const n = steps.children.length;
   if (n) label.textContent = `${n} tool call${n > 1 ? 's' : ''}`;
   else trace.remove();
@@ -234,28 +253,34 @@ async function send(text) {
   if (tableCode) $('log').append(el('a', { className: 'open-table', href: `table.html#${tableCode}`, textContent: 'Open the table and share it' }));
   if (reply && finished) $('log').append(saveOffer());
   down();
-  mayConfirm = !!preview || !finished;
+  mayConfirm = !!preview || !finished || !!question;
   busy = false;
   if (aloud && reply) speak(reply.textContent);
 }
 $('composer').addEventListener('submit', (e) => {
   e.preventDefault();
   if (busy) return;
-  send($('message').value);
+  const text = $('message').value;
   $('message').value = '';
+  send(text);
 });
-$('new-chat').addEventListener('click', async () => {
-  if (busy) return;
+/** Runs one request from a button. A problem is shown in the chat. */
+const press = (button, work) => once(button, work).catch((err) => { bubble('error', err.message); });
+
+$('new-chat').addEventListener('click', (e) => {
+  if (busy) return bubble('error', 'Genie is still answering. Start a new chat when the answer is complete.');
   stopVoice();
-  await api('/api/chat', { method: 'DELETE' });
-  mayConfirm = false;
-  $('log').replaceChildren();
-  greet();
+  press(e.target, async () => {
+    await api('/api/chat', { method: 'DELETE' });
+    mayConfirm = false;
+    $('log').replaceChildren();
+    greet();
+  });
 });
 
-$('friends').addEventListener('click', async () => {
-  try { location.href = `table.html#${(await json('/api/tables', { method: 'POST', body: {} })).code}`; } catch (err) { bubble('error', err.message); }
-});
+$('friends').addEventListener('click', (e) => press(e.target, async () => {
+  location.href = `table.html#${(await json('/api/tables', { method: 'POST', body: {} })).code}`;
+}));
 
 // Voice
 
@@ -295,9 +320,9 @@ $('read-aloud').addEventListener('change', (e) => { if (e.target.checked) speak(
 
 function showCart(cart) {
   if (!cart.items.length) return $('cart').replaceChildren(el('h2', { textContent: 'Your cart is empty' }), el('p', { textContent: 'Dishes Genie picks will show up here.' }));
-  const change = async (item, quantity) => {
+  const change = (button, item, quantity) => {
     if (busy) return;
-    try { showCart(await json('/api/cart/items', { method: 'POST', body: { dish_id: item.dish_id, quantity, mode: 'set' } })); } catch (err) { bubble('error', err.message); }
+    press(button, async () => showCart(await json('/api/cart/items', { method: 'POST', body: { dish_id: item.dish_id, quantity, mode: 'set' } })));
   };
   $('cart').replaceChildren(
     el('h2', { textContent: cart.restaurant_name }),
@@ -305,9 +330,9 @@ function showCart(cart) {
     ...cart.items.map((i) => el('div', { className: 'line' },
       el('b', { textContent: i.name }), el('span', { className: 'price', textContent: `₹${i.line_total}` }),
       el('div', { className: 'qty' },
-        el('button', { textContent: '−', ariaLabel: `One less ${i.name}`, onclick: () => change(i, i.quantity - 1) }),
+        el('button', { textContent: '−', ariaLabel: `One less ${i.name}`, onclick: (e) => change(e.target, i, i.quantity - 1) }),
         el('span', { textContent: i.quantity }),
-        el('button', { textContent: '+', ariaLabel: `One more ${i.name}`, onclick: () => change(i, i.quantity + 1) })))),
+        el('button', { textContent: '+', ariaLabel: `One more ${i.name}`, onclick: (e) => change(e.target, i, i.quantity + 1) })))),
     el('div', { className: 'total' }, el('span', { textContent: 'Total' }), el('span', { textContent: `₹${cart.total}` })),
     el('button', { className: 'primary', textContent: 'Review order', onclick: () => send('Show me the order preview') }));
 }
@@ -337,10 +362,10 @@ function showOrder(o) {
     ...(at < 0 ? [] : [el('ol', {}, ...keys.map((k, i) => el('li', { textContent: STAGES[k], className: i < at ? 'done' : i === at ? 'done now' : '' })))]),
     ...(at === 0 || at === 1 ? [el('button', {
       textContent: 'Cancel order',
-      onclick: async () => { try { showOrder(await json(`/api/orders/${o.order_id}/cancel`, { method: 'POST' })); } catch (err) { bubble('error', err.message); } },
+      onclick: (e) => press(e.target, async () => showOrder(await json(`/api/orders/${o.order_id}/cancel`, { method: 'POST' }))),
     })] : []));
 }
 
 setMode('guest');
-if (token) openShop().catch(logout);
-else $('welcome').hidden = false;
+if (token) start();
+else showScreen('welcome');

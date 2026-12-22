@@ -1,4 +1,4 @@
-import { checkList, el, events } from './lib.js';
+import { checkList, el, events, once, request } from './lib.js';
 
 const $ = (id) => document.getElementById(id);
 const STAGES = { PLACED: 'Placed', ACCEPTED: 'Accepted', PREPARING: 'Being prepared', OUT_FOR_DELIVERY: 'Out for delivery', DELIVERED: 'Delivered', CANCELLED: 'Cancelled' };
@@ -9,13 +9,11 @@ let shown = null; // the latest view of the table
 let asking = null; // the confirmation the host is looking at
 let editing = false;
 
-async function api(path, { method = 'GET', body } = {}) {
-  const res = await fetch(path, { method, body: body && JSON.stringify(body), headers: {
-    ...(body && { 'content-type': 'application/json' }), ...(token && !key && { authorization: `Bearer ${token}` }), ...(key && { 'x-table-key': key }) } });
-  if (res.ok) return res;
-  if (res.status === 401 && token && !key) { localStorage.removeItem('token'); location.reload(); } // an old login must not stop someone joining as a guest
-  const data = await res.json().catch(() => ({}));
-  throw Object.assign(new Error(data.message ?? 'Twiggy could not be reached. Please try again.'), data);
+async function api(path, options) {
+  try { return await request(path, { ...options, headers: key ? { 'x-table-key': key } : token ? { authorization: `Bearer ${token}` } : {} }); } catch (err) {
+    if (err.status === 401 && token && !key) { localStorage.removeItem('token'); location.reload(); } // an old login must not stop someone joining as a guest
+    throw err;
+  }
 }
 const url = `/api/tables/${encodeURIComponent(code)}`;
 const people = (n) => (n === 1 ? '1 person' : `${n} people`);
@@ -42,7 +40,7 @@ function show(t) {
       el('span', { className: 'dish', textContent: r.name ?? (t.you ? '' : 'Joined') }),
       el('span', { className: 'price', textContent: r.price ? `₹${r.price}` : '' }),
       ...(r.name && !order ? [el('small', { textContent: [r.wish === true ? 'What they asked for' : r.wish === false ? 'Closest safe dish' : '', r.allergens.length ? `Contains ${r.allergens.join(', ').replaceAll('_', ' ')}` : ''].filter(Boolean).join('. ') })] : []),
-      ...(!order && r.diner_id && canRemove(t, r.diner_id) ? [el('button', { className: 'remove', textContent: r.diner_id === t.you?.id ? 'Leave' : 'Remove', ariaLabel: `Remove ${r.for}`, onclick: () => remove(r.diner_id) })] : [])))),
+      ...(!order && r.diner_id && canRemove(t, r.diner_id) ? [el('button', { className: 'remove', textContent: r.diner_id === t.you?.id ? 'Leave' : 'Remove', ariaLabel: `Remove ${r.for}`, onclick: (e) => remove(e.target, r.diner_id) })] : [])))),
     ...(plan ? [
       el('div', { className: 'total' }, el('span', { textContent: 'Total' }), el('span', { textContent: `₹${plan.total}` })),
       el('details', {}, el('summary', { textContent: `${plan.checked} restaurants checked, ${plan.works} ${plan.works === 1 ? 'works' : 'work'} for everyone` }), working(plan))] : []),
@@ -77,13 +75,11 @@ const place = attempt(async () => {
   asking = { id: r.confirmation_id, total: r.total, text: `Please check once more. ${r.reasons.join(' ')}` };
   show(shown);
 });
-const remove = async (id) => {
-  try {
-    await api(`${url}/people/${id}`, { method: 'DELETE' });
-    if (id === shown.you?.id) { localStorage.removeItem(`table-${code}`); key = null; }
-    show(await (await api(url)).json());
-  } catch (err) { $('order-error').textContent = err.message; }
-};
+const remove = (button, id) => once(button, async () => {
+  await api(`${url}/people/${id}`, { method: 'DELETE' });
+  if (id === shown.you?.id) { localStorage.removeItem(`table-${code}`); key = null; }
+  show(await (await api(url)).json());
+}).catch((err) => { $('order-error').textContent = err.message; });
 
 // Your seat
 
@@ -96,11 +92,11 @@ function fillSeat({ you }) {
   document.querySelectorAll('[name=allergens]').forEach((c) => { c.checked = you.allergens.includes(c.value); });
 }
 $('seat').addEventListener('input', () => { editing = true; });
-$('seat').addEventListener('submit', async (e) => {
+$('seat').addEventListener('submit', (e) => {
   e.preventDefault();
   const f = new FormData(e.target);
   $('seat-error').textContent = '';
-  try {
+  once($('save'), async () => {
     const foods = Object.fromEntries([...f].filter(([k]) => k.startsWith('food:')).map(([k, v]) => [k.slice(5), v]));
     const body = { name: f.get('name'), craving: f.get('craving'), diet: f.get('diet'), budget: Number(f.get('budget')) || null, allergens: f.getAll('allergens'), foods };
     const r = await (await api(`${url}/me`, { method: 'PUT', body })).json();
@@ -109,10 +105,10 @@ $('seat').addEventListener('submit', async (e) => {
     editing = false;
     show(await (await api(url)).json());
     $('plan').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
-  } catch (err) {
+  }).catch((err) => {
     if (err.error === 'check_foods') return askFoods(err.foods);
     $('seat-error').textContent = err.message;
-  }
+  });
 });
 /** A wish is free text, so the server asks instead of guessing: "peanuts could kill me" and "peanut chikki" both name peanut. */
 function askFoods(words) {

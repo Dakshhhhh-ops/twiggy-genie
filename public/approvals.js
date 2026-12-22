@@ -1,4 +1,6 @@
 // Orders that an outside assistant asked for: the request card, and the dialog that connects assistants.
+import { once } from './lib.js';
+
 const $ = (id) => document.getElementById(id);
 const day = (iso) => new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
 
@@ -111,11 +113,11 @@ export function setUpApprovals({ el, api, json, events, checkList, onOrder }) {
     $('ask-first').checked = ask_first;
     $('assistant-list').replaceChildren(...assistants.map((a) => el('li', {},
       el('span', {}, `${a.name}, connected ${day(a.created_at)}`, el('small', { textContent: limitsText(a, names) })),
-      el('button', { textContent: 'Disconnect', ariaLabel: `Disconnect ${a.name}`, onclick: () => attempt(async () => {
+      el('button', { textContent: 'Disconnect', ariaLabel: `Disconnect ${a.name}`, onclick: (e) => attempt(() => once(e.target, async () => {
         await api(`/api/assistants/${a.id}`, { method: 'DELETE' });
         await refresh();
         $('assistant-name').focus();
-      }) }))));
+      })) }))));
     if (!assistants.length) stop();
     else if (!watching) watch();
   }
@@ -146,7 +148,7 @@ export function setUpApprovals({ el, api, json, events, checkList, onOrder }) {
   $('close-assistants').addEventListener('click', () => $('assistants').close());
   $('connect').addEventListener('submit', (e) => {
     e.preventDefault();
-    attempt(async () => {
+    attempt(() => once(e.submitter, async () => {
       const chosen = [...document.querySelectorAll('[name=restaurant]:checked')].map((c) => c.value);
       const until = $('until').value && new Date(`${$('until').value}T23:59:59`).toISOString(); // the end of that day, where the person is
       const { token } = await json('/api/assistants', { method: 'POST', body: {
@@ -159,7 +161,7 @@ export function setUpApprovals({ el, api, json, events, checkList, onOrder }) {
       $('new-token').hidden = false;
       $('new-token-value').select();
       await refresh();
-    });
+    }));
   });
   $('copy-token').addEventListener('click', () => attempt(async () => {
     await navigator.clipboard.writeText($('new-token-value').value);

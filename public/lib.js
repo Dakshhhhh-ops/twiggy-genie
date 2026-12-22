@@ -4,6 +4,27 @@ export function el(tag, props = {}, ...children) {
   node.append(...children);
   return node;
 }
+/** One request. Every failure becomes an error with a sentence for a person, and the HTTP status when there was an answer. */
+export async function request(path, { method = 'GET', body, headers, signal } = {}) {
+  const res = await fetch(path, {
+    method, signal, body: body && JSON.stringify(body), headers: { ...(body && { 'content-type': 'application/json' }), ...headers },
+  }).catch((err) => {
+    if (signal?.aborted) throw err;
+    throw new Error('Twiggy could not be reached. Check your internet connection and try again.');
+  });
+  if (res.ok) return res;
+  const data = await res.json().catch(() => ({}));
+  throw Object.assign(new Error('Twiggy could not be reached. Please try again.'), data, { status: res.status });
+}
+/** Runs `work` with its button switched off, so a double click cannot send the same request twice. */
+export async function once(button, work) {
+  if (button.disabled) return;
+  button.disabled = true;
+  try { await work(); } finally {
+    button.disabled = false;
+    if (document.activeElement === document.body) button.focus(); // switching it off took the keyboard focus away
+  }
+}
 /** Server-sent events, read with fetch so that tokens stay in headers and out of the URL. */
 export async function* events(res) {
   let buffer = '';
