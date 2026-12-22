@@ -50,9 +50,11 @@ export function createTables(db: Db, restaurants: Map<string, Restaurant>, menus
     if (!rows[0]) throw new AppError('no_table', 'This table does not exist or has closed.', 404);
     const seats = (await q.query('SELECT * FROM diners WHERE code=$1 ORDER BY joined_at, id', [rows[0].code])).rows as (Diner & { key_hash: string | null; foods: Record<string, 'want' | 'avoid'> })[];
     // The host's seat can only be stricter than the host's profile and what they said in chat, now and not just when the table opened.
-    const [h] = (await q.query('SELECT u.diet, u.allergens, c.limits FROM users u LEFT JOIN chats c ON c.user_id = u.id WHERE u.id=$1', [rows[0].host_id])).rows;
+    const [h] = (await q.query('SELECT u.diet, u.allergens, u.budget, c.limits FROM users u LEFT JOIN chats c ON c.user_id = u.id WHERE u.id=$1', [rows[0].host_id])).rows;
+    const hostBudget: number | null = h.limits?.budget ?? h.budget;
     const people = seats.map((p) => (p.key_hash !== null ? p : {
       ...p, diet: stricter(stricter(p.diet, h.diet), h.limits?.diet), allergens: [...new Set([...p.allergens, ...h.allergens, ...(h.limits?.allergens ?? [])])].sort(),
+      budget: p.budget && hostBudget ? Math.min(p.budget, hostBudget) : p.budget ?? hostBudget, // the lower of the seat's budget and the host's own
     }));
     return { ...rows[0] as { code: string; host_id: string; cap: number | null; version: number; order_id: string | null }, people };
   }
@@ -81,7 +83,8 @@ export function createTables(db: Db, restaurants: Map<string, Restaurant>, menus
       const t = await load(code, q, true);
       if (t.order_id) throw new AppError('table_closed', 'This table has already ordered.', 409);
       const seat = seatOf(t, who);
-      const foods = { ...seat?.foods, ...input.foods }; // answered once, kept for later edits of the same seat
+      // Answered once, kept for later edits of the same seat. Only foods we ask about are kept, or a seat could be filled with anything.
+      const foods = Object.fromEntries(Object.entries({ ...seat?.foods, ...input.foods }).filter(([word]) => FOOD_WORDS.some((f) => f.word === word)));
       const named = namedFoods(input.craving), unanswered = named.filter((w) => !foods[w]);
       if (unanswered.length) throw Object.assign(new AppError('check_foods', `Your wish names ${unanswered.join(', ')}. Do you want it, or must it be kept away?`, 409), { foods: unanswered });
       const allergens = new Set(parseAllergens(input.allergens)), avoid: string[] = [];
@@ -156,7 +159,7 @@ export function createTables(db: Db, restaurants: Map<string, Restaurant>, menus
     const change = why.raise.find((r) => r.diner === me) ?? (host ? why.raise.find((r) => r.diner === null) : undefined);
     return {
       reason: why.cap && !why.diners.length ? 'The limit for the whole bill is too low for this table.' : 'The budgets at this table are too tight for any restaurant that is safe for everyone.',
-      for_you: change ? (change.diner === null ? `Raise the limit for the bill to ₹${change.to} and a plan works.` : `Raise your budget to ₹${change.to} and a plan works.`)
+      for_you: change ? (change.diner === null ? `A plan works with a limit of ₹${change.to} for the bill. Open a new table with that limit.` : `Raise your budget to ₹${change.to} and a plan works.`)
         : why.diners.includes(me) ? 'Your budget is one of several that would have to change together.' : null,
       waiting_for: t.people.filter((p) => why.diners.includes(p.id) && p.id !== me).map((p) => p.name),
     };

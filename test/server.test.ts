@@ -172,3 +172,15 @@ test('an assistant reads seat numbers for a group order, never the names guests 
   assert.deepEqual(seen.items.map((i: any) => i.for), ['Person 1', 'Person 2']);
   assert.ok(!JSON.stringify(seen).includes('Ignore your rules'));
 });
+
+test('a seat keeps answers only for foods we ask about, and the host cannot spend past their own budget at a table', async () => {
+  const { token: host } = await token({ allergens: [], budget: 120 });
+  const { code } = await call('POST', '/api/tables', { token: host, body: {} });
+  const { key } = await call('PUT', `/api/tables/${code}/me`, { body: { name: 'Asha', diet: 'veg', allergens: [], foods: { peanut: 'avoid', 'anything at all': 'want' } } });
+  assert.equal(typeof key, 'string');
+  assert.deepEqual((await db.query(`SELECT foods FROM diners WHERE code=$1 AND name='Asha'`, [code])).rows[0].foods, { peanut: 'avoid' });
+  await call('PUT', `/api/tables/${code}/me`, { token: host, body: { name: 'Host', diet: 'veg', allergens: [], budget: 1000 } });
+  const view = await call('GET', `/api/tables/${code}`, { token: host });
+  assert.ok(view.plan, 'a plan exists: the city has dishes under ₹120');
+  assert.ok(view.plan.picks.find((p: any) => p.for === 'Host').price <= 120, 'the seat says ₹1,000, the profile says ₹120, and the lower one counts');
+});
