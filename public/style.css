@@ -95,6 +95,8 @@ aside p { margin: 2px 0 0; color: var(--muted); }
 .line { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; padding: 12px 0; border-bottom: 1px dashed var(--line); }
 .line b { font-weight: 500; }
 .line .price, .total { font-variant-numeric: tabular-nums; }
+.blocked { grid-column: 1 / -1; display: grid; gap: 8px; justify-items: start; }
+.blocked .bad { color: var(--red); }
 .qty { display: flex; align-items: center; gap: 10px; }
 .qty button { width: 44px; height: 44px; padding: 0; line-height: 1; }
 .total { display: flex; justify-content: space-between; font-size: 21px; font-weight: 700; padding: 14px 0; }
@@ -129,6 +131,7 @@ aside p { margin: 2px 0 0; color: var(--muted); }
 #new-token { display: grid; gap: 12px; justify-items: start; margin-top: 16px; padding: 14px; background: var(--wash); border-radius: 10px; }
 #new-token p { margin: 0; }
 #new-token label { width: 100%; }
+#mcp-setup { width: 100%; margin-top: 5px; padding: 10px 12px; border: 1px solid #9fb0a8; border-radius: 10px; font: 13px/1.5 ui-monospace, Consolas, monospace; resize: vertical; }
 #assistant-list { list-style: none; margin: 16px 0; padding: 0; }
 #assistant-list span { min-width: 0; overflow-wrap: anywhere; }
 #assistant-list small { display: block; color: var(--muted); font-size: 14px; }

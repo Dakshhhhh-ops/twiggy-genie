@@ -37,6 +37,8 @@ function setMode(next) {
   $('account').password.autocomplete = login ? 'current-password' : 'new-password';
   $('profile').hidden = $('profile').disabled = login;
   $('close-profile').hidden = mode !== 'edit';
+  $('welcome-title').textContent = mode === 'edit' ? 'Your food profile' : 'Say what you feel like eating.';
+  document.querySelectorAll('.first-visit').forEach((n) => { n.hidden = mode === 'edit'; });
   $('submit').textContent = { signup: 'Create account', login: 'Log in', edit: 'Save profile' }[mode];
   $('form-error').textContent = '';
 }
@@ -117,7 +119,11 @@ function logout() {
   setMode('signup');
   showScreen('welcome');
 }
-$('logout').addEventListener('click', logout);
+$('logout').addEventListener('click', () => {
+  if (user.email?.startsWith('test-') && !confirm('This test account has no password. If you log out, you cannot open it again. Log out?')) return;
+  api('/api/session', { method: 'DELETE' }).catch(() => {}); // ends the login on the server too; logging out here works without it
+  logout();
+});
 
 /** Opens the shop. When that fails the login is kept, because the next try may work. */
 async function start() {
@@ -142,6 +148,8 @@ async function openShop() {
 /** The cart and the order on its way, as the server has them now. */
 async function showNow() {
   const [cart, { orders }] = await Promise.all([json('/api/cart'), json('/api/orders')]);
+  const menu = cart.restaurant_id && await json(`/api/restaurants/${cart.restaurant_id}/menu`).catch(() => null);
+  blocked = new Map((menu?.dishes ?? []).map((d) => [d.dish_id, d.blocked_reason]));
   showCart(cart);
   $('tracker').replaceChildren();
   if (orders[0] && !['DELIVERED', 'CANCELLED'].includes(orders[0].status)) track(orders[0]);
@@ -153,6 +161,9 @@ const approvals = setUpApprovals({ el, api, json, events, checkList, onOrder: as
   track(order);
   bubble('assistant', `Approved. Order placed with ${order.restaurant_name}: ${rupees(order.total)}.`);
   showCart(await json('/api/cart'));
+}, onChange: async (text) => {
+  if (text) bubble('assistant', text).scrollIntoView({ block: 'nearest' });
+  showCart(await json('/api/cart').catch(() => cartShown));
 } });
 
 // Chat
@@ -328,14 +339,15 @@ $('read-aloud').addEventListener('change', (e) => { if (e.target.checked) speak(
 
 // Cart
 
-let cartShown = '';
+let cartShown = { items: [] };
+let blocked = new Map(); // dish id -> why this person may no longer order it, for a cart filled before a change of profile
 function showCart(cart) {
-  const items = JSON.stringify(cart.items), question = document.querySelector('.confirm');
-  if (question && items !== cartShown) { // that Yes was for another cart
+  const question = document.querySelector('.confirm');
+  if (question && JSON.stringify(cart.items) !== JSON.stringify(cartShown.items)) { // that Yes was for another cart
     question.remove();
     bubble('assistant', 'Cart changed. Review it again.').scrollIntoView({ block: 'nearest' });
   }
-  cartShown = items;
+  cartShown = cart;
   if (!cart.items.length) return $('cart').replaceChildren(el('h2', { textContent: 'Your cart is empty' }), el('p', { textContent: 'Dishes Genie picks will show up here.' }));
   const change = (button, item, quantity) => {
     if (busy) return;
@@ -346,6 +358,9 @@ function showCart(cart) {
     el('p', { textContent: `Arrives in about ${cart.eta_minutes} minutes` }),
     ...cart.items.map((i) => el('div', { className: 'line' },
       el('b', { textContent: i.name }), el('span', { className: 'price', textContent: rupees(i.line_total) }),
+      blocked.get(i.dish_id) ? el('div', { className: 'blocked' },
+        el('p', { className: 'bad', textContent: forPerson(blocked.get(i.dish_id)) }),
+        el('button', { textContent: 'Remove', ariaLabel: `Remove ${i.name}`, onclick: (e) => change(e.target, i, 0) })) :
       el('div', { className: 'qty' },
         el('button', { textContent: '−', ariaLabel: `One less ${i.name}`, onclick: (e) => change(e.target, i, i.quantity - 1) }),
         el('span', { textContent: i.quantity }),
@@ -379,7 +394,7 @@ function showOrder(o) {
     ...(at < 0 ? [] : [el('ol', {}, ...keys.map((k, i) => el('li', { textContent: STAGES[k], className: i < at ? 'done' : i === at ? 'done now' : '' })))]),
     ...(at === 0 || at === 1 ? [el('button', {
       textContent: 'Cancel order',
-      onclick: (e) => press(e.target, async () => showOrder(await json(`/api/orders/${o.order_id}/cancel`, { method: 'POST' }))),
+      onclick: (e) => confirm(`Cancel your order from ${o.restaurant_name}?`) && press(e.target, async () => showOrder(await json(`/api/orders/${o.order_id}/cancel`, { method: 'POST' }))),
     })] : []));
 }
 

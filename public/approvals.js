@@ -14,8 +14,9 @@ function limitsText({ max_day, restaurants, expires_at }, names) {
   ].join(', ');
 }
 
-/** `el`, `api`, `json`, `events` and `checkList` come from app.js. `onOrder` runs after an approval has placed an order. */
-export function setUpApprovals({ el, api, json, events, checkList, onOrder }) {
+/** `el`, `api`, `json`, `events` and `checkList` come from app.js. `onOrder` runs after an approval has placed an order.
+ * `onChange` runs whenever a request comes or goes, because the assistant may have changed the cart. */
+export function setUpApprovals({ el, api, json, events, checkList, onOrder, onChange }) {
   let watching = null, clock = null, names = new Map();
   const card = $('approval'), title = document.title;
   const say = (text) => { $('approval-news').textContent = text; }; // read out by screen readers
@@ -53,7 +54,8 @@ export function setUpApprovals({ el, api, json, events, checkList, onOrder }) {
     });
     decline.onclick = () => act(async () => {
       await api(`/api/approvals/${request.id}/decline`, { method: 'POST' });
-      clear('Declined. Nothing was ordered.');
+      clear();
+      onChange('Declined. Nothing was ordered.');
       $('message').focus();
     });
     const tick = () => {
@@ -97,6 +99,7 @@ export function setUpApprovals({ el, api, json, events, checkList, onOrder }) {
           if (waiting && key !== shown) show(waiting);
           // Closed elsewhere. A card that shows an error, or that this page already closed, stays as it is.
           if (!waiting && shown && card.querySelector('.primary')) clear('The request is closed.');
+          if (key !== shown) onChange();
           shown = key;
         }
       } catch { if (!mine.signal.aborted) await new Promise((r) => setTimeout(r, 4000)); }
@@ -136,7 +139,7 @@ export function setUpApprovals({ el, api, json, events, checkList, onOrder }) {
   let guest = true;
   $('open-assistants').addEventListener('click', () => {
     $('new-token').hidden = true;
-    $('new-token-value').value = '';
+    $('new-token-value').value = $('mcp-setup').value = '';
     $('assistants-guest').hidden = !guest;
     $('assistants-body').hidden = guest;
     $('until').min = new Date().toISOString().slice(0, 10);
@@ -164,16 +167,20 @@ export function setUpApprovals({ el, api, json, events, checkList, onOrder }) {
       $('choose-restaurants').open = false; // so the new token is in view
       $('mcp-address').value = `${location.origin}/mcp`;
       $('new-token-value').value = token;
+      $('mcp-setup').value = JSON.stringify({ mcpServers: { twiggy: { type: 'http', url: `${location.origin}/mcp`, headers: { Authorization: `Bearer ${token}` } } } }, null, 2);
       $('new-token').hidden = false;
       $('new-token-value').select();
       await refresh();
     }));
   });
-  $('copy-token').addEventListener('click', () => attempt(async () => {
-    await navigator.clipboard.writeText($('new-token-value').value);
-    $('copy-token').textContent = 'Copied';
-    setTimeout(() => { $('copy-token').textContent = 'Copy token'; }, 2000);
-  }));
+  for (const [button, field] of [['copy-token', 'new-token-value'], ['copy-setup', 'mcp-setup']]) {
+    const text = $(button).textContent;
+    $(button).addEventListener('click', () => attempt(async () => {
+      await navigator.clipboard.writeText($(field).value);
+      $(button).textContent = 'Copied';
+      setTimeout(() => { $(button).textContent = text; }, 2000);
+    }));
+  }
   $('ask-first').addEventListener('change', (e) => attempt(async () => {
     const wanted = e.target.checked;
     e.target.checked = !wanted; // shows what the server holds until it agrees

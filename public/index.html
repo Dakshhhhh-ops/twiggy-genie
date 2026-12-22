@@ -24,10 +24,10 @@
 
   <main id="welcome" hidden>
     <p class="brand">Twiggy</p>
-    <h1>Say what you feel like eating.</h1>
-    <p class="lead">Genie, the chat agent in Twiggy, finds it, checks it against your diet and allergies, and orders only when you say yes.</p>
-    <p class="mcp-line">Twiggy also works from any AI assistant that supports MCP. Address: <code id="mcp-here"></code></p>
-    <div class="test-account">
+    <h1 id="welcome-title" tabindex="-1"></h1>
+    <p class="lead first-visit">Genie, the chat agent in Twiggy, finds it, checks it against your diet and allergies, and orders only when you say yes.</p>
+    <p class="mcp-line first-visit">Twiggy also works from any AI assistant that supports MCP. Address: <code id="mcp-here"></code></p>
+    <div class="test-account first-visit">
       <button type="button" class="primary" id="test-account">Try it with a fresh test account</button>
       <p>One tap makes a new account with a sample profile, just for you, and shows what to try. Nothing is real: no payment, no delivery.</p>
       <p id="test-error" class="bad" role="alert"></p>
@@ -75,7 +75,7 @@
         <button type="button" id="close-profile" hidden>Close</button>
       </div>
     </form>
-    <p class="aside"><a href="break.html">Try to break Genie</a>: ask for food it must refuse, and see which rule stops you.</p>
+    <p class="aside first-visit"><a href="break.html">Try to break Genie</a>: ask for food it must refuse, and see which rule stops you.</p>
   </main>
 
   <div id="shop" hidden>
@@ -149,6 +149,9 @@
         <label>Server address <input id="mcp-address" readonly></label>
         <label>Token <input id="new-token-value" readonly autocomplete="off"></label>
         <button type="button" id="copy-token">Copy token</button>
+        <label>Setup to paste into your assistant's MCP settings <textarea id="mcp-setup" rows="9" readonly spellcheck="false"></textarea></label>
+        <button type="button" class="primary" id="copy-setup">Copy setup</button>
+        <p>If your assistant asks for a header, use <code>Authorization</code> with the value <code>Bearer</code>, a space, and the token.</p>
       </div>
       <ul id="assistant-list"></ul>
       <p id="assistants-error" class="bad" role="alert"></p>
