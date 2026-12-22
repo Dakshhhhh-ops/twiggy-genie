@@ -34,7 +34,7 @@ export async function createApp(db: Db, llm: Llm = createLlm(), world: World = {
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
   // No other site may show our page in a frame and trick someone into tapping Approve. vercel.json repeats this for its static files.
-  app.use((_req, res, next) => { res.set('X-Frame-Options', 'DENY'); next(); });
+  app.use((_req, res, next) => { res.set({ 'X-Frame-Options': 'DENY', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' }); next(); });
   app.use(express.static('public'));
   app.use(express.json({ limit: '100kb' }));
   /** Who is calling. An assistant's token is good for /mcp only, or it could approve its own orders. */

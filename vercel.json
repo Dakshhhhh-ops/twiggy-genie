@@ -3,9 +3,10 @@
   "framework": null,
   "regions": ["sin1"],
   "functions": { "api/index.ts": { "maxDuration": 300, "includeFiles": "{data,evals}/*.json" } },
-  "headers": [{ "source": "/(.*)", "headers": [{ "key": "X-Frame-Options", "value": "DENY" }] }],
+  "headers": [{ "source": "/(.*)", "headers": [{ "key": "X-Frame-Options", "value": "DENY" }, { "key": "X-Content-Type-Options", "value": "nosniff" }, { "key": "Referrer-Policy", "value": "no-referrer" }] }],
   "rewrites": [
     { "source": "/api/:path*", "destination": "/api" },
-    { "source": "/mcp", "destination": "/api" }
+    { "source": "/mcp", "destination": "/api" },
+    { "source": "/mcp/", "destination": "/api" }
   ]
 }
