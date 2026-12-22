@@ -184,3 +184,24 @@ test('a seat keeps answers only for foods we ask about, and the host cannot spen
   assert.ok(view.plan, 'a plan exists: the city has dishes under ₹120');
   assert.ok(view.plan.picks.find((p: any) => p.for === 'Host').price <= 120, 'the seat says ₹1,000, the profile says ₹120, and the lower one counts');
 });
+
+test('a client built for a newer MCP revision is answered, and null means "no order id"', async () => {
+  const { token: t } = await token();
+  const res = await fetch(`${base}/mcp`, { method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${t}`, 'MCP-Protocol-Version': '2099-01-01' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) });
+  assert.equal(res.status, 200);
+  assert.equal((await res.json() as any).result.tools.length, 8);
+  assert.equal((await tool(t, 'track_order', { order_id: null })).error, 'not_found', 'no orders yet, and not an argument error');
+});
+
+test('an assistant cannot be tied to a restaurant that does not exist, and guests cannot use up the whole chat cap', async () => {
+  const { web } = await person();
+  const made = await call('POST', '/api/assistants', { token: web, body: { name: 'Laptop', restaurants: ['R999'] } });
+  assert.deepEqual([made.status, made.error], [404, 'not_found']);
+  await db.query(`INSERT INTO hits VALUES ('chat-guests', 1000, now() + interval '1 day') ON CONFLICT (key) DO UPDATE SET n = 1000, resets_at = excluded.resets_at`);
+  const chat = (t: string) => fetch(`${base}/api/chat`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${t}` }, body: JSON.stringify({ message: 'hello' }) });
+  assert.equal((await chat((await token()).token)).status, 429, 'a test token');
+  assert.equal((await chat(web)).status, 200, 'a person who signed up');
+  await db.query(`DELETE FROM hits WHERE key = 'chat-guests'`);
+});

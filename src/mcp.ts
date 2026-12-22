@@ -117,13 +117,13 @@ export function buildMcpServer(shop: ToolShop, user: User, options: { groups?: b
   }, (a) => reply(() => shop.place(user, a.confirmation_id)));
 
   server.registerTool('track_order', {
-    description: 'Status of an order. Without an order_id, the latest one.' + (held ? ' For an order that waits for approval, use its confirmation_id as the order_id.' : ''),
-    inputSchema: { order_id: z.string().optional() }, outputSchema: held ? Held.shape : Order.shape, annotations: read,
-  }, (a) => reply(() => shop.track(user, a.order_id)));
+    description: 'Status of an order. Without an order_id, the latest one. eta_minutes is the estimate made when the order was placed; this demo moves an order to DELIVERED in 4 minutes, faster than that estimate.' + (held ? ' For an order that waits for approval, use its confirmation_id as the order_id.' : ''),
+    inputSchema: { order_id: z.string().nullish().describe('From place_order. Leave it out, or send null, for the latest order') }, outputSchema: held ? Held.shape : Order.shape, annotations: read,
+  }, (a) => reply(() => shop.track(user, a.order_id ?? undefined)));
 
   server.registerTool('cancel_order', {
     description: 'Cancel an order. Possible only while it is PLACED or ACCEPTED.',
-    inputSchema: { order_id: z.string() }, outputSchema: Order.shape, annotations: { destructiveHint: true, openWorldHint: false },
+    inputSchema: { order_id: z.string().describe('From place_order or track_order') }, outputSchema: Order.shape, annotations: { destructiveHint: true, openWorldHint: false },
   }, (a) => reply(() => shop.cancel(user, a.order_id)));
 
   // Only Genie gets these, so that /mcp offers exactly the eight tools of the contest contract.

@@ -1,5 +1,7 @@
 import { setTimeout as sleep } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import { LATEST_PROTOCOL_VERSION, SUPPORTED_PROTOCOL_VERSIONS } from '@modelcontextprotocol/sdk/types.js';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { z } from 'zod';
 import { createAgent } from './agent.ts';
@@ -35,7 +37,7 @@ export async function createApp(db: Db, llm: Llm = createLlm(), world: World = {
   app.set('trust proxy', 1);
   // No other site may show our page in a frame and trick someone into tapping Approve. vercel.json repeats this for its static files.
   app.use((_req, res, next) => { res.set({ 'X-Frame-Options': 'DENY', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' }); next(); });
-  app.use(express.static('public'));
+  app.use(express.static(fileURLToPath(new URL('../public', import.meta.url)))); // found wherever the server is started from
   app.use(express.json({ limit: '100kb' }));
   // Half of an emoji (a lone surrogate) cannot be stored. It is refused here, once, with a clear message.
   app.use((req, _res, next) => {
@@ -148,13 +150,13 @@ export async function createApp(db: Db, llm: Llm = createLlm(), world: World = {
   app.post('/api/tables/:code/preview', async (req, res) => { await limit(`look:${req.ip}`, 300, 10); res.json(await shop.preview(await me(req), req.params.code)); });
   app.get('/api/tables/:code/events', async (req, res) => {
     await limit(`look:${req.ip}`, 300, 10);
-    const person = await who(req);
-    let last = await shop.tables.view(req.params.code, person);
+    const viewer = await who(req);
+    let last = await shop.tables.view(req.params.code, viewer);
     const send = stream(res);
     send(last);
     for (let i = 0; i < 25 && !res.destroyed; i++) {
       await sleep(2000);
-      const next = await shop.tables.view(req.params.code, person).catch(() => null);
+      const next = await shop.tables.view(req.params.code, viewer).catch(() => null);
       if (!next) break;
       if (next.version !== last.version || next.order?.status !== last.order?.status) send(next);
       last = next;
@@ -180,6 +182,7 @@ export async function createApp(db: Db, llm: Llm = createLlm(), world: World = {
     // Test tokens are free to make, so model use is also capped per address and for the whole site. This slows abuse down;
     // it cannot protect the free quota, which is smaller than any cap that still lets people try the chat.
     await limit(`chat-ip:${req.ip}`, 200, 60);
+    if (user.token!.scope === 'eval') await limit('chat-guests', 1000, 24 * 60); // guests and test tokens share half the day's cap, so they cannot turn chat off for people who signed up
     await limit('chat-all', 2000, 24 * 60);
     const send = stream(res);
     try { await genie.turn(user, message, send); } catch (e) {
@@ -192,6 +195,7 @@ export async function createApp(db: Db, llm: Llm = createLlm(), world: World = {
   // Pushes each status change. Stops before serverless time limits; the page reconnects until the order is finished.
   app.get('/api/orders/:id/events', async (req, res) => {
     const user = await me(req);
+    await limit(`stream:${user.id}`, 60, 1); // a page reconnects about once a minute; this stops one account opening streams without end
     let order = await shop.track(user, req.params.id);
     const send = stream(res);
     send(order);
@@ -208,6 +212,7 @@ export async function createApp(db: Db, llm: Llm = createLlm(), world: World = {
   app.post('/api/assistants', async (req, res) => {
     const user = await person(req);
     const assistant = AssistantInput.parse(req.body);
+    for (const id of assistant.restaurants ?? []) shop.menu(user, id); // refuses a restaurant that does not exist, or the assistant could never order
     await limit(`connect:${user.id}`, 20, 60);
     res.status(201).json({ token: await connectAssistant(db, user.id, assistant) });
   });
@@ -234,6 +239,7 @@ export async function createApp(db: Db, llm: Llm = createLlm(), world: World = {
   // Like order events: sends the waiting request, or null, whenever it changes. Every instance reads it from Postgres.
   app.get('/api/approvals/events', async (req, res) => {
     const user = await person(req);
+    await limit(`stream:${user.id}`, 60, 1);
     let last: string | undefined;
     const first = await approvals.waiting(user);
     const send = stream(res);
@@ -255,11 +261,19 @@ export async function createApp(db: Db, llm: Llm = createLlm(), world: World = {
     const at = req.rawHeaders.findIndex((h, i) => i % 2 === 0 && h.toLowerCase() === 'accept');
     req.rawHeaders.splice(at < 0 ? req.rawHeaders.length : at, 2, 'Accept', 'application/json, text/event-stream');
     req.headers.accept = 'application/json, text/event-stream';
+    // A client built for a newer MCP revision than this SDK knows would get a 400 for its version header alone.
+    // Listing and calling tools has not changed, so it is answered as the newest revision we do speak.
+    const version = req.rawHeaders.findIndex((h, i) => i % 2 === 0 && h.toLowerCase() === 'mcp-protocol-version');
+    if (version >= 0 && !SUPPORTED_PROTOCOL_VERSIONS.includes(req.rawHeaders[version + 1])) req.rawHeaders[version + 1] = LATEST_PROTOCOL_VERSION;
     const server = buildMcpServer(user.token!.scope === 'assistant' ? approvals.forAssistant(`${req.protocol}://${req.get('host')}/`) : shop, user);
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     res.on('close', () => { void server.close(); });
     await server.connect(transport);
+    const started = Date.now();
     await transport.handleRequest(req, res, req.body);
+    // One line per request for the log: who, which tools, how long. No arguments and no results.
+    const calls = (Array.isArray(req.body) ? req.body : [req.body]).map((m) => (m?.method === 'tools/call' ? m.params?.name : m?.method));
+    console.log(`mcp ${user.id.slice(0, 8)} ${calls.slice(0, 5).join(',')}${calls.length > 5 ? ` +${calls.length - 5}` : ''} ${Date.now() - started}ms`);
   });
   app.all('/mcp', (_req, res) => { res.status(405).set('Allow', 'POST').json({ error: 'method_not_allowed', message: 'Use POST.' }); });
 
