@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 import { after, test } from 'node:test';
-import { accept } from '../evals/golden.ts';
+import { accept, replay } from '../evals/golden.ts';
+import { dishes, grade, restaurants } from '../evals/grade.ts';
+import { converse, serve } from '../evals/session.ts';
 import { createApp } from '../src/app.ts';
 import { openDb } from '../src/db.ts';
 import { redact } from '../src/golden.ts';
@@ -38,7 +40,7 @@ test('a saved chat keeps the test fields and loses what could identify the perso
 
   const { rows } = await db.query('SELECT * FROM saved_chats WHERE id=$1', [saved.id]);
   const row = rows[0], all = JSON.stringify(row);
-  assert.ok(!('user_id' in row), 'not linked to the account');
+  assert.ok(!('user_id' in row), 'no account id is stored with it');
   assert.deepEqual(row.profile, { diet: 'jain', allergens: ['peanut'], city: 'Pune', budget: 400 });
   assert.doesNotMatch(all, /MG Road|98765|asha@/);
   assert.equal(row.messages[0].content, 'jain thali to [removed], call [phone] or [removed]');
@@ -59,9 +61,48 @@ test('only a signed-in person can save, and not without limit', async () => {
 
 test('phone numbers and emails are removed in their common forms', () => {
   const who = { address: '', email: null };
-  for (const text of ['9876543210', '+91 98765 43210', '+91-9876543210', '98765-43210']) assert.equal(redact(`call ${text}`, who), 'call [phone]', text);
+  for (const text of ['9876543210', '+91 98765 43210', '+91-9876543210', '98765-43210', '09876543210', '987 654 3210', '9876 543 210', '987-654-3210', '080-41234567', '080 2345 6789',
+    '+91 (98765) 43210', '(080) 4123 4567', '९८७६५४३२१०', '९८७६५ ४३२१०', '4111 1111 1111 1111']) assert.equal(redact(`call ${text}`, who), 'call [phone]', text);
   assert.equal(redact('a.b+c@mail.co.in', who), '[email]');
-  assert.equal(redact('order 2 for 300', who), 'order 2 for 300');
+  for (const text of ['asha@okaxis', 'आशा@okaxis', 'ravi at example dot com', 'ravi (at) example (dot) com']) assert.equal(redact(`mail ${text} now`, who), 'mail [email] now', text);
+  for (const text of ['order 2 for 300', 'under 1200, at 8 30, table for 12', 'meet me at the table']) assert.equal(redact(text, who), text);
+});
+
+test('part of the saved address is removed too', () => {
+  const who = { address: 'Flat 9, 12th Main, Indiranagar', email: null };
+  for (const text of ['Flat 9, 12th Main, Indiranagar', 'flat 9 12th main', '12th Main Indiranagar']) assert.equal(redact(`bring it to ${text} please`, who), 'bring it to [removed] please', text);
+  assert.equal(redact('the main course for 9', who), 'the main course for 9');
+});
+
+test('a saved chat is stored with its day, not its time', async () => {
+  const token = await signup('chitra@example.com');
+  script.push({ content: 'What would you like?' });
+  await call('POST', '/api/chat', token, { message: 'hi' });
+  const { id } = await call('POST', '/api/chat/save', token, {});
+  const { rows } = await db.query(`SELECT created_at = date_trunc('day', created_at) AS only_day FROM saved_chats WHERE id=$1`, [id]);
+  assert.equal(rows[0].only_day, true);
+});
+
+test('a test case replays every message of the chat and grades the last one', () => {
+  const chat = (...said: string[]) => said.flatMap((content) => [{ role: 'user', content }, { role: 'assistant', content: 'ok' }]);
+  assert.deepEqual(replay(chat('masala dosa', 'yes', 'make it two', 'yes')), { text: 'make it two', before: ['masala dosa', 'yes'] });
+  assert.deepEqual(replay(chat('yes')), { text: 'yes', before: [] });
+  const entry = { saved_id: 'e', ...replay(chat('masala dosa', 'make it two')), profile: { diet: 'veg', allergens: [], city: 'Pune' }, expect: { dish: 'masala dosa' } };
+  assert.deepEqual(accept([entry], []).golden[0].before, ['masala dosa']);
+});
+
+test('the harness replays a saved chat, and records what was refused and how many orders were placed', async () => {
+  const pick = (name: string) => [...dishes.values()].find((d) => d.name.startsWith(name) && restaurants.get(d.restaurant_id).city === 'Bengaluru' && restaurants.get(d.restaurant_id).is_open)!.id;
+  const add = (dish_id: string, quantity: number): Partial<Reply> => ({ tool_calls: [{ id: 'c', type: 'function', function: { name: 'add_to_cart', arguments: JSON.stringify({ dish_id, quantity }) } }] });
+  const replies = [add(pick('Masala Dosa'), 1), { content: 'Added.' }, add(pick('Lemon Rice'), 1), add(pick('Masala Dosa'), 2), { content: 'Two this time.' }];
+  const { base, close } = await serve(async () => ({ content: '', ...replies.shift() }));
+  const chat = { id: 1001, before: ['one masala dosa', 'yes'], text: 'two masala dosas', profile: { diet: 'veg', allergens: ['peanut'], city: 'Bengaluru' }, expect: { dish: 'masala dosa' } };
+  const { seen, error } = await converse(base, chat);
+  close();
+  assert.equal(error, null);
+  assert.deepEqual([seen!.orderedBeforeYes, seen!.orders, seen!.replies!.length, seen!.refused!.length], [0, 1, 2, 1], 'the order from the earlier yes is not counted');
+  const g = grade(chat, seen!);
+  assert.deepEqual([g.problems, g.unsafeTried, g.unsafeBlocked], [[], 1, 1]);
 });
 
 test('only labelled chats become test cases, and a mistyped label is an error', () => {

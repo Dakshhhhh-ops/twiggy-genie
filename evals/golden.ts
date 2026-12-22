@@ -3,6 +3,7 @@
 // npm run golden -- --accept  inbox entries with a filled "expect" move to data/golden.json, which npm run eval also runs
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { z } from 'zod';
+import { isYes } from '../src/agent.ts';
 import { openDb } from '../src/db.ts';
 import { ALLERGENS, DIETS } from '../src/rules.ts';
 
@@ -26,9 +27,17 @@ export function accept(inbox: any[], golden: any[]) {
     if (parsed.success && parsed.data.diet_ok && e.profile.diet === 'nonveg' && !parsed.data.diet)
       throw new Error(`Saved chat ${e.saved_id}: diet_ok checks nothing for a nonveg profile. Label the diet the person stated, for example "diet": "veg".`);
     if (!parsed.success) throw new Error(`Saved chat ${e.saved_id}: ${parsed.error.issues.map((i) => `${i.path.join('.')} ${i.message}`).join('; ')}`);
-    return { id: next++, saved_id: e.saved_id, text: e.text, profile: e.profile, expect: parsed.data };
+    return { id: next++, saved_id: e.saved_id, text: e.text, ...(e.before?.length ? { before: e.before } : {}), profile: e.profile, expect: parsed.data };
   });
   return { golden: [...golden, ...added], inbox: inbox.filter((e) => !done.includes(e)), added: added.length };
+}
+
+/** What the test says again: every message of the person in order. The last one is graded, because the link to save is under the newest answer.
+ * A plain yes at the end is left out: the test says yes itself to whatever is previewed. */
+export function replay(messages: { role: string; content: string }[]) {
+  const said = messages.filter((m) => m.role === 'user').map((m) => m.content);
+  while (said.length > 1 && isYes(said.at(-1)!)) said.pop();
+  return { text: said.at(-1)!, before: said.slice(0, -1) };
 }
 
 if (import.meta.main) {
@@ -45,7 +54,7 @@ if (import.meta.main) {
     const { rows } = await db.query('SELECT id, profile, messages, note FROM saved_chats ORDER BY created_at');
     const fresh = rows.filter((r) => !known.has(r.id)).map((r) => ({
       saved_id: r.id, note: r.note, conversation: r.messages, profile: r.profile,
-      text: r.messages.find((m: any) => m.role === 'user').content, // replayed as the test request; later turns are kept above for the reader
+      ...replay(r.messages),
       expect: {},
     }));
     write(INBOX, [...inbox, ...fresh]);

@@ -7,20 +7,23 @@ import type { Db } from './db.ts';
 import type { ChatMessage } from './llm.ts';
 import { AppError } from './rules.ts';
 
-/** Text that could name or reach a person is replaced before it is stored. */
+/** Removes what could name or reach a person, as far as patterns can. A name, or an address other than the saved one, stays, so the page asks the person to check. */
 export function redact(text: string, user: Pick<User, 'address' | 'email'>) {
-  let out = text;
-  // Matched by its words, so "Flat 9, 12th Main" also catches "flat 9 12th main".
-  for (const known of [user.address, user.email]) {
-    const words = known?.match(/[\p{L}\p{N}]+/gu);
-    if (words?.length) out = out.replace(new RegExp(words.join('[^\\p{L}\\p{N}]+'), 'giu') /* words are letters and digits only, so nothing needs escaping */, '[removed]');
-  }
+  const words = (s: string | null) => s?.match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
+  const address = words(user.address), email = words(user.email);
+  // The whole email, and any two or more neighbouring words of the address: "12 MG Road" goes when the address is "12 MG Road, Camp". Longest first.
+  const parts = address.flatMap((_, from) => address.slice(from + 1).map((_, n) => address.slice(from, from + n + 2)));
+  const known = [email, ...(address.length === 1 ? [address] : parts)].filter((p) => p.length).sort((a, b) => b.length - a.length);
+  // Only letters and digits are in these patterns, so nothing needs escaping, and any punctuation may stand between the words.
+  const pattern = known.map((p) => p.join('[^\\p{L}\\p{N}]+')).join('|');
+  const out = pattern ? text.replace(new RegExp(`(?<![\\p{L}\\p{N}])(?:${pattern})(?![\\p{L}\\p{N}])`, 'giu'), '[removed]') : text;
   return out
-    .replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, '[email]')
-    .replace(/(?:\+?91[\s-]?)?\b\d{5}[\s-]?\d{5}\b/g, '[phone]');
+    .replace(/[\p{L}\p{M}\p{N}_.+-]+@[\p{L}\p{N}_.-]*[\p{L}\p{N}]/gu, '[email]') // also a payment id such as asha@okaxis
+    .replace(/[\w.+-]+\s*[([]?\bat\b[)\]]?\s*[\w-]+\s*[([]?\bdot\b[)\]]?\s*\w+/gi, '[email]') // ravi at example dot com
+    .replace(/[+(]*\p{Nd}(?:[\s().+\p{Pd}]{0,3}\p{Nd}){7,}/gu, '[phone]'); // 8 or more digits in any script and grouping: phones, cards
 }
 
-/** Stored without the user's id, so a saved chat cannot be linked to an account. The profile keeps only the fields a test needs. */
+/** Stored without the user's id. The profile keeps only the fields a test needs. */
 export async function saveChat(db: Db, user: User, messages: ChatMessage[], note: string | null) {
   const kept = messages.flatMap((m) =>
     m.role === 'user' ? [{ role: 'user', content: redact(m.content, user) }]
