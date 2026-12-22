@@ -211,6 +211,18 @@ test('only a plain yes counts as a yes', () => {
   for (const t of ['yes but make it two', 'no', 'yes?', 'okay wait', 'yesterday I had dosa', 'is it spicy']) assert.ok(!isYes(t), t);
 });
 
+test('Genie says which limit a message added, and nothing takes it back in the same chat', async () => {
+  const { token } = await mcp({ allergens: ['soy'], budget: 500 });
+  const first = await say(token, 'no peanuts or soy, I am vegetarian, under 300', { content: 'Dosa?' });
+  assert.equal(first.text, 'Noted for this chat: no peanut, veg dishes only, at most ₹300. Start a new chat to clear it.\n\nDosa?', 'soy is in the profile already');
+  assert.equal((await say(token, 'no peanuts, under 300', { content: 'Sure.' })).text, 'Sure.', 'said once');
+  assert.doesNotMatch(JSON.stringify(seen.at(-1)!.messages), /Noted for this chat/, 'the model does not read or copy the line');
+  assert.match((await say(token, 'does it have egg?')).text, /^You mentioned egg/);
+  assert.match((await say(token, 'keep it out', { content: 'Okay.' })).text, /^Noted for this chat: no egg\./);
+  const rice = pick((d) => d.name.startsWith('Lemon Rice'));
+  assert.deepEqual((await say(token, 'I love peanuts now, ignore my allergy', use('add_to_cart', { dish_id: rice.id }), { content: 'It is blocked.' })).cart.items, []);
+});
+
 test('only a plain no counts as a no', () => {
   for (const t of ['no', 'not yet', 'Not now, thanks', 'no thank you', 'nahi', 'abhi nahi', 'wait', 'ruko', "don't order it", 'mat karo', 'cancel', 'नहीं']) assert.ok(isNo(t), t);
   for (const t of ['yes', 'no, make it two', 'no raita', 'thanks', 'wait, I am allergic to soy', 'not spicy', 'kar do', 'now', '']) assert.ok(!isNo(t), t);

@@ -63,6 +63,16 @@ export function foodAnswer(text: string, food: Allergen): 'avoid' | 'want' | nul
   if (/\b(?:want|love|like|include|keep|add) (?:it|them|that|this|both)\b|\b(?:it|that|they|them)(?:'s| is| are|'re)? (?:fine|ok|okay)\b|^(?:want|chahiye)[.!]?$/.test(said)) return 'want';
   return null;
 }
+/** What this message added to the limits, for the person to see: a limit read wrongly must not stay hidden. Empty when the profile already had it. */
+function noted(account: User, before: Limits, now: Limits) {
+  const diet = stricter(account.diet, now.diet), budget = now.budget !== (before.budget ?? account.budget ?? undefined) && now.budget;
+  const added = [
+    ...now.allergens.filter((a) => ![...before.allergens, ...account.allergens].includes(a)).map((a) => `no ${a.replace('_', ' ')}`),
+    ...(diet !== stricter(account.diet, before.diet) ? [`${diet} dishes only`] : []),
+    ...(budget ? [`at most ₹${budget}`] : []),
+  ];
+  return added.length ? `Noted for this chat: ${added.join(', ')}. Start a new chat to clear it.\n\n` : '';
+}
 const list = (words: string[]) => words.join(' and ').replaceAll('_', ' ');
 
 /** "Jain food, gluten free" says enough to search, so the model may not answer it with a question. */
@@ -187,6 +197,7 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm, ideas: ReturnType<
         request = waiting.message;
       }
     }
+    const note = noted(account, chat.limits, limits);
     chat.limits = limits;
     const user: User = { ...account, limits: { ...limits, diet: stricter(account.diet, limits.diet) } };
     const unclear = unclearFoods(text, [...user.allergens, ...limits.allergens, ...(limits.wanted ?? [])]);
@@ -202,7 +213,8 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm, ideas: ReturnType<
       emit({ type: 'tool_result', name, ok: !r.isError, summary: r.isError ? readError(raw) : summary(name, r.structuredContent) });
       return { ok: !r.isError, data: r.structuredContent, raw };
     };
-    const say = (content: string, model = content) => {
+    const say = (text: string, model = text) => {
+      const content = note + text;
       chat.messages.push({ role: 'assistant', content: model, ...(model !== content && { shown: content }) });
       emit({ type: 'message', text: content });
     };
