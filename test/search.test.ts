@@ -82,3 +82,24 @@ test('"veg" and "non-veg" in a search choose the kind of dish', async () => {
   assert.match(forVeg.note, /diet or allergens/);
   assert.ok(forVeg.alternatives.length && forVeg.alternatives.every((a: any) => dishes.find((d) => d.id === a.dish_id)!.veg_type === 'veg'));
 });
+
+test('a refused food is never in the result', async () => {
+  const { search } = await client();
+  const biryaniBut = (...no: string[]) => (d: Dish) => named('biryani')(d) && !no.some((w) => named(w)(d));
+  for (const q of ['biryani without chicken', 'biryani, no chicken', 'biryani not chicken', 'chicken-free biryani', 'biryani bina chicken', 'chicken ke bina biryani'])
+    finds(await search(q), 'Mumbai', biryaniBut('chicken'), q);
+  finds(await search('biryani without chicken or mutton'), 'Mumbai', biryaniBut('chicken', 'mutton'), 'a list');
+  finds(await search('no paneer'), 'Mumbai', (d) => !named('paneer')(d), 'nothing else asked');
+  for (const q of ['biryani without egg', 'non-egg biryani', 'biryani, no eggs'])
+    finds(await search(q), 'Mumbai', (d) => named('biryani')(d) && !d.allergens.includes('egg'), q);
+  finds(await search('dosa not too spicy'), 'Mumbai', (d) => named('dosa')(d) && d.spice_level <= 2, 'mild');
+});
+
+test('a refusal that names and labels cannot answer finds nothing and says so', async () => {
+  const { search } = await client({ city: 'Chennai' });
+  for (const [q, word] of [['prawn curry without onion', 'onion'], ['curry, I am allergic to fish', 'fish'], ['fish allergy, curry', 'fish'], ['curry, fish se allergy hai', 'fish']]) {
+    const r = await search(q);
+    assert.deepEqual(r.restaurants, [], q);
+    assert.match(r.note, new RegExp(`"${word}".*cannot be checked`), q);
+  }
+});
