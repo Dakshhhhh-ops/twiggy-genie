@@ -99,3 +99,24 @@ test('a wrong field is named in plain words, and half an emoji is refused before
   const res = await fetch(`${base}/api/chat`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${t}` }, body: '{"message":"hello \\ud800"}' });
   assert.equal(res.status, 400);
 });
+
+test('a used confirmation id says the order may exist, and a limit said in chat holds for the cart buttons too', async () => {
+  const data = (f: string) => JSON.parse(readFileSync(new URL(`../data/${f}.json`, import.meta.url), 'utf8'));
+  const places = new Map<string, any>(data('restaurants').map((r: any) => [r.id, r]));
+  const here = (d: any) => d.veg_type === 'veg' && places.get(d.restaurant_id).is_open && places.get(d.restaurant_id).city === 'Bengaluru';
+  const peanut = data('dishes').find((d: any) => here(d) && d.allergens.includes('peanut')), plain = data('dishes').find((d: any) => here(d) && !d.allergens.length);
+  const { token: t } = await token({ allergens: [], budget: null });
+
+  await call('POST', '/api/cart/items', { token: t, body: { dish_id: plain.id } });
+  const preview = await call('POST', '/api/orders/preview', { token: t });
+  assert.equal((await call('POST', '/api/orders', { token: t, body: { confirmation_id: preview.confirmation_id } })).status, 'PLACED');
+  const again = await call('POST', '/api/orders', { token: t, body: { confirmation_id: preview.confirmation_id.toUpperCase() } });
+  assert.deepEqual([again.status, again.error], [409, 'invalid_confirmation']);
+  assert.match(again.message, /already used.*track_order/);
+
+  assert.equal((await call('POST', '/api/cart/items', { token: t, body: { dish_id: peanut.id } })).total, peanut.price, 'allowed before the chat');
+  await call('DELETE', '/api/cart/items', { token: t });
+  await fetch(`${base}/api/chat`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${t}` }, body: JSON.stringify({ message: 'I am allergic to peanuts' }) }).then((r) => r.text());
+  const blocked = await call('POST', '/api/cart/items', { token: t, body: { dish_id: peanut.id, replace_cart: true } });
+  assert.deepEqual([blocked.status, blocked.error], [422, 'blocked_by_profile']);
+});

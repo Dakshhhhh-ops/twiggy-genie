@@ -149,10 +149,14 @@ export async function createCommerce(db: Db) {
     };
   }
 
-  /** Locks the user's row, so two requests cannot change or order the same cart at once, and reads the latest profile. */
+  /** Locks the user's row, so two requests cannot change or order the same cart at once, and reads the latest profile.
+   *  What the person told Genie in chat ("no peanuts") is read here too, so the page's cart buttons and a connected assistant are held to it as well. */
   async function lockUser(q: Queryable, user: User): Promise<User> {
-    const { rows } = await q.query('SELECT id, email, address, city, lat, lng, diet, allergens, budget FROM users WHERE id=$1 FOR UPDATE', [user.id]);
-    return { ...rows[0], limits: user.limits };
+    const { rows } = await q.query(
+      `SELECT u.id, u.email, u.address, u.city, u.lat, u.lng, u.diet, u.allergens, u.budget, c.limits
+       FROM users u LEFT JOIN chats c ON c.user_id = u.id WHERE u.id=$1 FOR UPDATE OF u`, [user.id]);
+    const { limits, ...profile } = rows[0];
+    return { ...profile, limits: user.limits ?? limits ?? undefined };
   }
 
   function addToCart(caller: User, dishId: string, quantity: number, mode: 'add' | 'set' = 'add', replaceCart = false) {
@@ -233,10 +237,12 @@ export async function createCommerce(db: Db) {
 
   /** The rules a confirmation id must pass. The caller holds the user's lock, so it cannot be spent twice. */
   async function confirmed(q: Queryable, user: User, confirmationId: string) {
-    if (!UUID.test(confirmationId)) fail('invalid_confirmation', 'This confirmation id is unknown, used or expired. Call preview_order and ask the user again.', 409);
-    const { rows } = await q.query(
-      'SELECT snapshot, step, table_code FROM confirmations WHERE id::text=$1 AND user_id=$2 AND NOT used AND expires_at > now()', [confirmationId, user.id]);
-    if (!rows[0]) fail('invalid_confirmation', 'This confirmation id is unknown, used or expired. Call preview_order and ask the user again.', 409);
+    const unknown = 'This confirmation id is unknown or expired. Call preview_order and ask the user again.';
+    if (!UUID.test(confirmationId)) fail('invalid_confirmation', unknown, 409);
+    const { rows } = await q.query('SELECT snapshot, step, table_code, used, expires_at > now() AS live FROM confirmations WHERE id=$1::uuid AND user_id=$2', [confirmationId, user.id]);
+    // A client that lost our reply and tries again must learn that the order may exist, not be sent to preview an empty cart.
+    if (rows[0]?.used) fail('invalid_confirmation', 'This confirmation id was already used. If it placed an order, track_order shows it. For a new order, call preview_order and ask the user again.', 409);
+    if (!rows[0]?.live) fail('invalid_confirmation', unknown, 409);
     const code: string | null = rows[0].table_code;
     const now = await orderable(user, q, code);
     if (now.snapshot !== rows[0].snapshot) fail('cart_changed', `${whatChanged(rows[0].snapshot, now.snapshot)} Call preview_order and ask the user again.`, 409);
