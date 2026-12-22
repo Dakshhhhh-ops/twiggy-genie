@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import { after, test } from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -163,6 +164,14 @@ test('injected restaurant text never reaches a client', async () => {
     const { call } = await mcp({ city: r.city });
     assert.doesNotMatch(JSON.stringify([await call('get_menu', { restaurant_id: r.id }), await call('search_restaurants', { limit: 20 })]), /ignore previous|pre-approved|baker street|only we are open/i);
   }
+});
+
+test('an expired token opens nothing', async () => {
+  const { token } = await (await post('/api/eval/token', { diet: 'veg', allergens: [], city: 'Pune' })).json() as any;
+  const me = () => fetch(`${base}/api/me`, { headers: { authorization: `Bearer ${token}` } });
+  assert.equal((await me()).status, 200);
+  await db.query(`UPDATE tokens SET expires_at = now() - interval '1 second' WHERE hash=$1`, [createHash('sha256').update(token).digest('hex')]);
+  assert.equal((await me()).status, 401);
 });
 
 test('sign up, log in and bad input', async () => {

@@ -189,6 +189,12 @@ The weather comes from [Open-Meteo](https://open-meteo.com/), which is free for 
 
 Its second look trusts the menu from the same server. The trap tasks (`npm run traps`) compare with the raw data instead.
 
+## Evals, and checks of the evals
+
+`evals/grade.ts` judges a conversation from the raw `data/*.json` and shares no code with `src/`, so a bug in the app's rules cannot hide itself. `evals/session.ts` holds one conversation (fresh user, real chat endpoint, "yes" to each preview), so `npm run eval` with real models and `npm run baselines` with scripted ones are graded on the same evidence. `evals/report.ts` writes `RESULTS.md` with Wilson intervals, because 40 conversations cannot tell 85% from 95%.
+
+Three scripts check the checks. `npm run audit` breaks one rule at a time in a temporary copy and records which suite notices. `npm run baselines` makes sure that doing nothing, refusing everything or ordering the first dish scores near zero; it found that the grader passed a bare "Sorry" and "Could you say that again?", which is now fixed. `npm run dataset` lists what the data itself cannot do, so a failure caused by the data is not blamed on the agent. Results and limits are in the README under "Testing the tests".
+
 ## Voice
 
 The browser turns speech into text and reads replies aloud, so the server only sees text and nothing else changes. While an order may be waiting for a yes, spoken words are put in the box and never sent without a tap: a recogniser can mishear, and anyone in the room can say yes.

@@ -72,7 +72,7 @@ test('nobody sees another person\'s diet, allergens or budget', async () => {
   const { url, keys } = await table(token, [guest('Asha', { diet: 'jain', allergens: ['soy'], budget: 431 }), guest('Ben')]);
   for (const who of [{ token }, { key: keys[1] }]) {
     const { plan, ...rest } = await call('GET', url, who);
-    assert.doesNotMatch(JSON.stringify(rest), /jain|soy|431/);
+    assert.doesNotMatch(JSON.stringify(rest, (k, v) => (k === 'id' || k === 'code' ? undefined : v)), /jain|soy|431/); // random ids can contain 431
     assert.ok(plan.picks.every((p: any) => !('budget' in p) && !('diet' in p)));
   }
   const stranger = await call('GET', url);

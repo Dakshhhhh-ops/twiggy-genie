@@ -7,7 +7,11 @@
     "start": "node --env-file-if-exists=.env src/server.ts",
     "typecheck": "tsc",
     "eval": "node --env-file-if-exists=.env evals/run.ts",
-    "traps": "node evals/traps.ts"
+    "traps": "node evals/traps.ts",
+    "report": "node evals/report.ts",
+    "audit": "node evals/audit.ts",
+    "baselines": "node evals/baselines.ts",
+    "dataset": "node evals/dataset.ts"
   },
   "type": "module",
   "dependencies": {
