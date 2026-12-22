@@ -375,6 +375,30 @@ test('a false claim about an order never reaches the user', async () => {
   assert.match((await say(token, 'where is it', use('track_order'), { content: 'Your order has been placed.' })).text, /has been placed/, 'a claim backed by a tool is kept');
 });
 
+test('when a reply only touches on an order, code says that nothing happened', async () => {
+  const { token, call } = await mcp({});
+  for (const content of ['Your order was placed.', 'We have placed your order.', 'Your biryani is confirmed.', 'Order **placed**.', 'Aapka order place kar diya hai.', 'आपका ऑर्डर हो गया है।', 'Order #1234 placed, it should come before 8 pm.', 'The order was cancelled.',
+    'Payment received, thank you.', 'Your food is being prepared.', 'Your order went through.', 'Ho gaya!', 'Done!', 'Your refund is coming.', 'I was able to order your dosa.', 'Your order has been placed, do not worry.']) {
+    const { text, events } = await say(token, 'hi', { content });
+    assert.match(text, /^Nothing was ordered or cancelled|To be clear: nothing has been ordered or cancelled in this message\.$/, content);
+    assert.ok(!events.some((e) => e.type === 'order'));
+  }
+  for (const content of ['What would you like to order?', 'Dosa is a crisp rice pancake.']) assert.equal((await say(token, 'hi', { content })).text, content);
+
+  // Beside a tool call, the claim is only a working note: it is not kept for a reload.
+  await say(token, 'hi', { content: 'Your order has been placed!', ...use('view_cart') }, { content: 'Your cart is empty.' });
+  const saved = await (await fetch(`${base}/api/chat`, { headers: { authorization: `Bearer ${token}` } })).json() as any;
+  assert.doesNotMatch(JSON.stringify(saved), /has been placed!/);
+
+  await call('add_to_cart', { dish_id: 'D0001' });
+  const { order_id } = await call('place_order', { confirmation_id: (await call('preview_order')).confirmation_id });
+  assert.equal((await say(token, 'where is it', use('track_order'), { content: 'Your order is placed and on its way soon.' })).text, 'Your order is placed and on its way soon.', 'true, so nothing is added');
+  assert.match((await say(token, 'stop it', use('track_order'), { content: 'I have cancelled it for you.' })).text, /^Nothing was ordered or cancelled/, 'looking an order up does not prove a cancel');
+  assert.match((await say(token, 'stop it', use('track_order'), { content: 'Your refund is coming.' })).text, /nothing has been ordered or cancelled/);
+  await call('cancel_order', { order_id });
+  assert.equal((await say(token, 'is it off?', use('track_order'), { content: 'Yes, it is cancelled.' })).text, 'Yes, it is cancelled.');
+});
+
 test('old previews and a new budget cannot slip an order through', async () => {
   const { call, token } = await mcp({ budget: 3000 });
   await call('add_to_cart', { dish_id: 'D0001' });

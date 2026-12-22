@@ -68,14 +68,25 @@ export function wantsCancel(text: string) {
   return /\bcancel/.test(said) && !/\b(?:don't|dont|do not|not|never|no need to|mat) (?:\w+ ){0,3}cancel|\bcancel (?:kar |karo |karna )?(?:mat|nahi|na)\b/.test(said);
 }
 
-/** Only code knows what was ordered or cancelled, so a model's claim that it did either is not shown. "Once it is placed" is not a claim. */
-const CLAIM = /\b(?:order|it|i|i've|i have)(?:'s| is| has| have)?(?: now| just)?(?: been)?(?: now| just| successfully)? (?:placed|ordered|confirmed|cancell?ed)\b|\border (?:ho ga[iy]a|(?:kar|laga) di[yi]a)|\bcancel (?:ho ga[iy]a|kar di[yi]a)|\bon (?:its|the) way\b/i;
-const claims = (s: string) => CLAIM.test(s) && !/\b(?:once|if|when|after|until|before|not)\b/i.test(s);
+// Only code knows what was ordered or cancelled, so what the model says about it is checked twice.
+const bare = (text: string) => plain(text.replace(/[*_`~#]/g, '')); // "Order **placed**." is read as "order placed."
+/** First, best effort: common ways of claiming an order or a cancel are dropped, unless a tool said so. "Once it is placed" is not a claim. */
+const CLAIM = /\b(?:order|food|it|i|i've|we|we've|i have|we have)(?:'s| is| has| have| was)?(?: now| just| already)?(?: been)?(?: now| just| already| successfully)? (?:placed|ordered|confirmed|cancell?ed)\b|\border (?:place |cancel )?(?:ho (?:ga[iy]a|गया)|(?:kar|laga) di[yi]a|कर दिया)|\bcancel (?:ho ga[iy]a|kar di[yi]a)|\bon (?:its|the) way\b/;
+const claims = (s: string) => CLAIM.test(bare(s)) && !/\b(?:once|if|when|after|until|before|not)\b/i.test(s);
+/** `statuses` are those of the orders that tools returned in this turn. */
+const isTrue = (s: string, statuses: string[]) => (/\bcancel/.test(bare(s)) ? statuses.includes('CANCELLED') : statuses.length > 0);
+/** Then the guarantee: when a reply only touches the subject and no tool backs it, code adds NOTHING_DONE below it. Any word that may matter is here. */
+const ORDER_TALK = /\border\w*|\bplaced\b|\bconfirm\w*|\bbook(?:ed|ing)\b|\bpa(?:yment|id)\b|\bon (?:its|the) way\b|\bdelivered\b|\bout for delivery\b|\barriv(?:es|ing)\b|\bprepar(?:ed|ing)\b|\bwent through\b|\ball set\b|\bdone\b|\bho (?:ga[iy]\w*|chuk\w*|गया|गई|गयी|चुका)|\b(?:kar|laga|bhej|mangwa) di\w+|कर दिया|कर दी|बुक|भुगतान|पेमेंट|रास्ते/;
+const CANCEL_TALK = /\bcancel\w*|\brefund\w*|\bcalled off\b|रिफंड/;
+const NOTHING_DONE = 'To be clear: nothing has been ordered or cancelled in this message.';
+function needsTheTruth(text: string, statuses: string[]) {
+  const said = bare(text).replace(/\b(?:like|want) to (?:order|cancel)\b/g, ''); // "What would you like to order?"
+  return (CANCEL_TALK.test(said) && !statuses.includes('CANCELLED')) || (ORDER_TALK.test(said) && !statuses.length);
+}
 const sentences = (text: string) => text.split(/(?<=[.!?।])\s+|\n+/).filter(Boolean);
 
-/** Streams whole sentences only. One that claims an order or a cancel is held back unless a tool reported one,
- * so the screen never shows a claim that the final message drops. */
-export function sentenceStream(emit: Emit, informed: () => boolean) {
+/** Streams whole sentences only, and only those that `allowed` lets through, so the screen never shows a claim that the final message drops. */
+export function sentenceStream(emit: Emit, allowed: (sentence: string) => boolean) {
   let held = '';
   return (delta: string) => {
     held += delta;
@@ -83,7 +94,7 @@ export function sentenceStream(emit: Emit, informed: () => boolean) {
     if (end < 0) return;
     const done = held.slice(0, end + 1);
     held = held.slice(end + 1);
-    const shown = sentences(done).filter((s) => informed() || !claims(s));
+    const shown = sentences(done).filter(allowed);
     if (shown.length) emit({ type: 'text', delta: `${shown.join(' ')} ` });
   };
 }
@@ -142,7 +153,7 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm, ideas: ReturnType<
 
   /** What the browser may see of the saved chat. */
   const history = async (userId: string) => (await load(userId)).messages
-    .filter((m) => (m.role === 'user' || m.role === 'assistant') && m.content)
+    .filter((m) => (m.role === 'user' || (m.role === 'assistant' && !m.tool_calls)) && m.content) // text beside a tool call was a working note, and may claim an order
     .map((m) => ({ role: m.role, content: (m.role === 'assistant' && m.shown) || m.content }));
   const messages = async (userId: string) => (await load(userId)).messages;
   const reset = (userId: string) => db.query('DELETE FROM chats WHERE user_id=$1', [userId]);
@@ -224,15 +235,17 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm, ideas: ReturnType<
       // Built once per turn: a cart refreshed halfway makes the model think its own additions were already there.
       const system = [aboutGroup(request) ? `${PROMPT}\n\n${GROUP_PROMPT}` : PROMPT, await context(user, request), ...(request === text ? [] : [`The user has just answered a question from the app about a food. Now do what they asked before it: "${request}"`])].map((content) => ({ role: 'system' as const, content }));
       let preview: any = null;
-      let informed = false; // a tool reported on a real order in this turn, so the model may talk about it
+      const statuses: string[] = []; // of the real orders that tools returned in this turn
+      const allowed = (s: string) => !claims(s) || isTrue(s, statuses);
       let changed = false; // the cart was changed in this turn and has something in it
       for (let step = 0; step < MAX_STEPS; step++) {
-        const reply = await llm([...system, ...chat.messages.map((m) => ('shown' in m ? { role: m.role, content: m.content } : m))], tools, sentenceStream(emit, () => informed), { mustUseTool: step === 0 && mustSearch(request) });
+        const reply = await llm([...system, ...chat.messages.map((m) => ('shown' in m ? { role: m.role, content: m.content } : m))], tools, sentenceStream(emit, allowed), { mustUseTool: step === 0 && mustSearch(request) });
         if (!reply.tool_calls?.length) {
           if (changed && !preview) preview = await previewed(); // A changed cart always ends in a preview.
-          const said = sentences(reply.content), invented = !informed && said.some(claims);
-          if (invented && !preview) return say('Nothing was ordered or cancelled just now. What would you like to do?');
-          return preview ? say(...askForYes(invented ? said.filter((s) => !claims(s)).join(' ') : reply.content, preview)) : say(reply.content || 'Sorry, I lost my train of thought. Could you say that again?');
+          if (preview) return say(...askForYes(sentences(reply.content).filter(allowed).join(' '), preview));
+          if (!sentences(reply.content).every(allowed)) return say('Nothing was ordered or cancelled just now. What would you like to do?');
+          const text = reply.content || 'Sorry, I lost my train of thought. Could you say that again?';
+          return say(needsTheTruth(text, statuses) ? `${text}\n\n${NOTHING_DONE}` : text, text);
         }
         chat.messages.push({ role: 'assistant', content: reply.content, tool_calls: reply.tool_calls });
         for (const c of reply.tool_calls) {
@@ -243,7 +256,7 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm, ideas: ReturnType<
             if (!tools.some((t) => t.function.name === name)) throw new Error(`there is no tool ${name}`);
             const r = await call(name, args);
             content = r.ok ? forModel(name, r.data) : r.raw;
-            if (r.ok && ['track_order', 'cancel_order'].includes(name)) informed = true;
+            if (r.ok && ['track_order', 'cancel_order'].includes(name)) statuses.push(r.data.status);
             if (r.ok && ['preview_order', 'preview_group_order'].includes(name)) preview = r.data;
             if (r.ok && name === 'start_group_order') emit({ type: 'table', code: r.data.code });
             if (r.ok && name === 'add_to_cart') { changed = r.data.items.length > 0; preview = null; }
