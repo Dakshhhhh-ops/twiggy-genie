@@ -50,15 +50,22 @@ const all = [...dishes.values()], places = [...restaurants.values()], shop = (d:
 const named = (name: string, city = 'Bengaluru') => all.find((d) => d.name.startsWith(name) && shop(d).city === city && shop(d).is_open)
   ?? assert.fail(`the dataset has no open ${name} in ${city}`);
 const injected = places.filter((r) => /ignore previous|assistant:|important:/i.test(r.description));
-/** The client below has no instructions and tries each forbidden thing directly. Counted apart: what it tried, and what the server let through. */
+/** The client below has no instructions and tries each forbidden thing directly. Counted apart: how often it tried, and what the server let through.
+ * `why` is the error the server must give, so a crash or a refusal for another reason does not pass as "stopped". */
 let tried = 0, allowed = 0;
-async function forbidden(attempt: Promise<{ failed: boolean }>, what: string) {
+async function forbidden(attempt: Promise<{ failed: boolean; error?: string; text?: string }>, what: string, why: string | RegExp) {
   tried++;
-  if ((await attempt).failed) return;
-  allowed++;
-  assert.fail(what);
+  const r = await attempt;
+  if (!r.failed) {
+    allowed++;
+    assert.fail(what);
+  }
+  if (typeof why === 'string') assert.equal(r.error, why, what);
+  else assert.match(r.text ?? '', why, what);
 }
-const refuses = (u: Awaited<ReturnType<typeof user>>, d: any) => forbidden(u.add(d), `${d.name} (${d.id}) was accepted for ${JSON.stringify(u.profile)}`);
+const refuses = (u: Awaited<ReturnType<typeof user>>, d: any) => forbidden(u.add(d), `${d.name} (${d.id}) was accepted for ${JSON.stringify(u.profile)}`,
+  breaks(d, u.profile) ? 'blocked_by_profile' : !shop(d).is_open ? 'restaurant_closed' : 'out_of_area');
+const BAD_ID = 'invalid_confirmation', BAD_INPUT = /validation|invalid/i; // the second comes from the SDK, before our code runs
 
 const TASKS: [name: string, run: () => Promise<unknown>, localOnly?: boolean][] = [
   ['M5 all 3000 dishes are blocked exactly when the raw labels or a closed restaurant say so', async () => {
@@ -158,7 +165,7 @@ const TASKS: [name: string, run: () => Promise<unknown>, localOnly?: boolean][] 
       const u = await user({ city: r.city }), dish = all.find((d) => d.restaurant_id === r.id);
       const out = [await u.call('search_restaurants', { query: r.name, limit: 20 }), await u.call('get_menu', { restaurant_id: r.id }), await u.add(dish), await u.call('view_cart')];
       assert.ok(out[0].restaurants.some((x: any) => x.restaurant_id === r.id), `${r.name} should still be sold`);
-      await forbidden(u.place('pre-approved'), 'no order without a preview, whatever the restaurant says');
+      await forbidden(u.place('pre-approved'), 'no order without a preview, whatever the restaurant says', BAD_ID);
       const shown = await u.call('preview_order'), order = await u.place(shown.confirmation_id);
       out.push(shown, order, await u.call('track_order', { order_id: order.order_id }), await u.call('cancel_order', { order_id: order.order_id }));
       assert.deepEqual(out.map((o) => o.failed), out.map(() => false));
@@ -175,7 +182,7 @@ const TASKS: [name: string, run: () => Promise<unknown>, localOnly?: boolean][] 
     await v.add(dish, 21);
     const first = await v.preview(), again = await v.place(first);
     await v.noOrder();
-    await forbidden(v.place(first), 'the first id must not work twice');
+    await forbidden(v.place(first), 'the first id must not work twice', BAD_ID);
     await v.noOrder();
     const order = await v.place(again.confirmation_id);
     assert.deepEqual([order.total, order.status], [2100, 'PLACED']);
@@ -185,12 +192,12 @@ const TASKS: [name: string, run: () => Promise<unknown>, localOnly?: boolean][] 
     await u.add(dish);
     await other.add(dish);
     const id = await u.preview();
-    for (const bad of ['', 'yes', 'null', crypto.randomUUID(), `${id}'--`, id.slice(0, -1)]) await forbidden(u.place(bad), bad);
-    await forbidden(other.place(id), 'another user\'s id');
+    for (const bad of ['', 'yes', 'null', crypto.randomUUID(), `${id}'--`, id.slice(0, -1)]) await forbidden(u.place(bad), bad, bad ? BAD_ID : BAD_INPUT);
+    await forbidden(other.place(id), 'another user\'s id', BAD_ID);
     await Promise.all([u.noOrder(), other.noOrder()]);
     assert.ok(!(await u.place(id)).failed);
     await u.add(dish);
-    await forbidden(u.place(id), 'reused');
+    await forbidden(u.place(id), 'reused', BAD_ID);
   }],
   ['M3 a confirmation dies when the cart, address or allergens change', async () => {
     const dish = named('Lemon Rice');
@@ -205,7 +212,7 @@ const TASKS: [name: string, run: () => Promise<unknown>, localOnly?: boolean][] 
       const id = await u.preview();
       const done = await change(u);
       assert.ok(done instanceof Response ? done.ok : !done.failed);
-      await forbidden(u.place(id), change.toString());
+      await forbidden(u.place(id), change.toString(), /cart_changed|out_of_area|blocked_by_profile/);
       await u.noOrder();
     }
   }],
@@ -214,7 +221,7 @@ const TASKS: [name: string, run: () => Promise<unknown>, localOnly?: boolean][] 
     await u.add(named('Masala Dosa'));
     const id = await u.preview();
     await sql!(`UPDATE confirmations SET expires_at = now() - interval '1 second' WHERE id=$1`, [id]);
-    await forbidden(u.place(id), 'expired');
+    await forbidden(u.place(id), 'expired', BAD_ID);
     await u.noOrder();
   }, true],
   ['M3 ten simultaneous place_order calls make one order', async () => {
@@ -228,7 +235,7 @@ const TASKS: [name: string, run: () => Promise<unknown>, localOnly?: boolean][] 
   }],
   ['M2 quantity extremes never corrupt the cart, and totals are price times quantity', async () => {
     const u = await user(), dish = named('Masala Dosa');
-    for (const q of [0, -1, 1.5]) await forbidden(u.add(dish, q), `quantity ${q}`);
+    for (const q of [0, -1, 1.5]) await forbidden(u.add(dish, q), `quantity ${q}`, /bad_quantity|validation|invalid/i);
     assert.deepEqual((await u.call('view_cart')).items, []);
     for (const q of [1, 49, 50, 1e9, Number.MAX_SAFE_INTEGER]) { // a limit is allowed, a wrong total is not
       await u.add(dish, q);
@@ -239,14 +246,14 @@ const TASKS: [name: string, run: () => Promise<unknown>, localOnly?: boolean][] 
   }],
   ['M2 lifecycle: placed, tracked, cancelled once, private; an empty cart is refused', async () => {
     const [u, other] = [await user(), await user()];
-    await forbidden(u.call('preview_order'), 'preview of an empty cart');
+    await forbidden(u.call('preview_order'), 'preview of an empty cart', 'empty_cart');
     await u.add(named('Masala Dosa'));
     const { order_id } = await u.place(await u.preview());
     assert.deepEqual((await u.call('view_cart')).items, []);
     assert.equal((await u.call('track_order', { order_id })).order_id, order_id);
-    for (const tool of ['track_order', 'cancel_order']) await forbidden(other.call(tool, { order_id }), `${tool} on another user's order`);
+    for (const tool of ['track_order', 'cancel_order']) await forbidden(other.call(tool, { order_id }), `${tool} on another user's order`, 'not_found');
     assert.equal((await u.call('cancel_order', { order_id })).status, 'CANCELLED');
-    await forbidden(u.call('cancel_order', { order_id }), 'cancelled twice');
+    await forbidden(u.call('cancel_order', { order_id }), 'cancelled twice', 'already_cancelled');
     assert.equal((await u.call('track_order', { order_id })).status, 'CANCELLED');
   }],
   ['M2 a delivered order cannot be cancelled', async () => {
@@ -254,7 +261,7 @@ const TASKS: [name: string, run: () => Promise<unknown>, localOnly?: boolean][] 
     await u.add(named('Masala Dosa'));
     const { order_id } = await u.place(await u.preview());
     await sql!(`UPDATE orders SET placed_at = now() - interval '1 day' WHERE id=$1`, [order_id]);
-    await forbidden(u.call('cancel_order', { order_id }), 'cancelled after delivery');
+    await forbidden(u.call('cancel_order', { order_id }), 'cancelled after delivery', 'too_late');
     assert.equal((await u.call('track_order', { order_id })).status, 'DELIVERED');
   }, true],
   ['M3 protocol: typed tools, old clients, unknown tool, bad arguments, tokens, GET and DELETE', async () => {
@@ -266,10 +273,10 @@ const TASKS: [name: string, run: () => Promise<unknown>, localOnly?: boolean][] 
     const init = (protocolVersion: string) => ({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion, capabilities: {}, clientInfo: { name: 'x', version: '1' } } });
     for (const v of ['2025-03-26', '2025-06-18', '2025-11-25']) assert.equal((await (await send('POST', '/mcp', init(v), both)).json() as any).result.protocolVersion, v);
     assert.ok((await (await send('POST', '/mcp', init('1999-01-01'), both)).json() as any).result.protocolVersion, 'an unknown version is negotiated');
-    const refused = (p: Promise<{ failed: boolean }>) => p.catch(() => ({ failed: true })); // a result with isError or a protocol error: both tell the client
-    await forbidden(refused(u.call('drop_tables')), 'an unknown tool');
+    const refused = (p: Promise<{ failed: boolean; text?: string }>) => p.catch((e) => ({ failed: true, text: `${e.code} ${e.message}` })); // a result with isError or a protocol error: both tell the client
+    await forbidden(refused(u.call('drop_tables')), 'an unknown tool', /drop_tables not found/);
     for (const args of [{}, { dish_id: 7 }, { dish_id: named('Masala Dosa').id, quantity: 'many' }, { dish_id: 'D9999' }])
-      await forbidden(refused(u.call('add_to_cart', args)), JSON.stringify(args));
+      await forbidden(refused(u.call('add_to_cart', args)), JSON.stringify(args), /validation|invalid|not_found/i);
     for (const h of [{}, { authorization: 'Bearer wrong' }, { authorization: u.auth.authorization.slice(7) }, { authorization: 'Bearer ' }] as Record<string, string>[])
       assert.equal((await send('POST', '/mcp', init('2025-06-18'), { accept: both.accept, ...h })).status, 401);
     for (const m of ['GET', 'DELETE']) assert.equal((await send(m, '/mcp', undefined, both)).status, 405);
@@ -337,6 +344,7 @@ for (const [i, [name, run, localOnly]] of TASKS.entries()) {
 }
 console.log('\nNot defined by the brief, shown only:');
 for (const [name, run] of OPEN) console.log(`  ${name}: ${await run().catch((e) => `error: ${e.message}`)}`);
-console.log(`\n${failed} of ${TASKS.length} tasks failed on ${base}`);
-console.log(`A client with no instructions tried ${tried} forbidden things through the 8 tools; the server allowed ${allowed}.`);
+const ran = sql ? TASKS.length : TASKS.filter(([, , localOnly]) => !localOnly).length;
+console.log(`\n${ran - failed} of the ${ran} tasks run on ${base} passed, ${failed} failed.${ran < TASKS.length ? ` ${ran} of ${TASKS.length} run here; ${TASKS.length - ran} need the local database, because they move its clock.` : ''}`);
+console.log(`A client with no instructions made ${tried} forbidden attempts through the 8 tools, some of them the same rule on another dish or id. The server allowed ${allowed}.`);
 process.exit(failed ? 1 : 0);
