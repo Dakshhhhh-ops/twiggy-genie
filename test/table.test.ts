@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
-import { after, test } from 'node:test';
+import { after, beforeEach, test } from 'node:test';
 import { aboutGroup } from '../src/agent.ts';
 import { createApp } from '../src/app.ts';
 import { openDb } from '../src/db.ts';
@@ -14,6 +14,7 @@ const llm: Llm = async (m, tools) => { seen.push(tools.map((t) => t.function.nam
 const http = (await createApp(db, llm)).listen(0);
 await new Promise((r) => http.once('listening', r));
 after(() => http.close());
+beforeEach(() => db.query('DELETE FROM hits')); // every test here comes from one address, and the join limit is for a real person, not for a test file
 const base = `http://localhost:${(http.address() as AddressInfo).port}`;
 
 async function call(method: string, path: string, { token, key, body }: { token?: string; key?: string; body?: unknown } = {}) {
