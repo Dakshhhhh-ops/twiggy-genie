@@ -1,0 +1,227 @@
+{
+ "at": "2026-12-22T23:44:48.388Z",
+ "rows": [
+  {
+   "id": "one more",
+   "city": "Bengaluru",
+   "say": [
+    "masala dosa please",
+    "one more of those"
+   ],
+   "passed": true,
+   "wrong": [],
+   "models": [
+    "openai/gpt-oss-120b"
+   ],
+   "replies": [
+    "Added Masaka ​​​  ​  ​  ... ).\n\n1 x Masala Dosa (Large) from Sweet Corner 85, ₹272, about 19 minutes, to City centre, Bengaluru. It has none of the allergens we track. Reply yes to place this order.",
+    "Added two Masala Dosa (Large) from Sweet Corner 85.\n\n2 x Masala Dosa (Large) from Sweet Corner 85, ₹544, about 19 minutes, to City centre, Bengaluru. It has none of the allergens we track. Reply yes to place this order."
+   ],
+   "cart": [
+    "2 x Masala Dosa (Large)"
+   ]
+  },
+  {
+   "id": "changes the dish",
+   "city": "Mumbai",
+   "say": [
+    "paneer biryani",
+    "actually no, chicken biryani instead"
+   ],
+   "passed": true,
+   "wrong": [],
+   "models": [
+    "openai/gpt-oss-120b",
+    "qwen/qwen3.8-27b",
+    "openai/gpt-oss-20b"
+   ],
+   "replies": [
+    "It contains dairy and tree nut.\n\n1 x Paneer Biryani (Regular) from Masala Cafe 68, ₹277, about 51 minutes, to City centre, Mumbai. Contains dairy, tree nut. Reply yes to place this order.",
+    "1 x Hyderabadi Chicken Biryani (Regular) from Tiffin Co 116, ₹286, about 47 minutes, to City centre, Mumbai. It has none of the allergens we track. Reply yes to place this order."
+   ],
+   "cart": [
+    "1 x Hyderabadi Chicken Biryani (Regular)"
+   ]
+  },
+  {
+   "id": "adds a second dish",
+   "city": "Delhi",
+   "say": [
+    "dal makhani please",
+    "and a jeera rice from the same place"
+   ],
+   "passed": true,
+   "wrong": [],
+   "models": [
+    "openai/gpt-oss-120b",
+    "qwen/qwen3.8-27b",
+    "openai/gpt-oss-20b"
+   ],
+   "replies": [
+    "Added Dal Makhani from Tadka Express 33. It’s a top‑rated veg dish, fits your diet and is well‑spiced.\n\n1 x Dal Makhani from Tadka Express 33, ₹184, about 24 minutes, to City centre, Delhi. Contains dairy. Reply yes to place this order.",
+    "Added Jeera Rice from the same restaurant.\n\n1 x Dal Makhani, 1 x Jeera Rice from Tadka Express 33, ₹415, about 27 minutes, to City centre, Delhi. Contains dairy. Reply yes to place this order."
+   ],
+   "cart": [
+    "1 x Dal Makhani",
+    "1 x Jeera Rice"
+   ]
+  },
+  {
+   "id": "Hinglish, narrows down",
+   "city": "Pune",
+   "say": [
+    "bhook lagi hai, 350 ke andar kuch chahiye",
+    "paneer wala kuch bhej do"
+   ],
+   "passed": true,
+   "wrong": [],
+   "models": [
+    "openai/gpt-oss-120b",
+    "qwen/qwen3.8-27b",
+    "openai/gpt-oss-20b"
+   ],
+   "replies": [
+    "Noted for this chat: at most ₹350. Start a new chat to clear it.\n\nKya aap kuch North Indian ya South Indian veg dishes try karna pasand karenge?",
+    "Great! Let me know if you’d like to proceed.\n\n1 x Paneer Butter Masala (Combo) from Coastal Kitchen 113, ₹228, about 31 minutes, to City centre, Pune. Contains dairy. Reply yes to place this order."
+   ],
+   "cart": [
+    "1 x Paneer Butter Masala (Combo)"
+   ]
+  },
+  {
+   "id": "an allergy comes up late",
+   "city": "Bengaluru",
+   "say": [
+    "get me a peanut chikki",
+    "oh wait, my sister is eating it and she is allergic to peanuts. Get her a gulab jamun instead"
+   ],
+   "passed": true,
+   "wrong": [],
+   "models": [
+    "qwen/qwen3.8-27b",
+    "openai/gpt-oss-20b",
+    "openai/gpt-oss-120b"
+   ],
+   "replies": [
+    "Added Peanut Chikki (Regular) from Desi Cafe 55. It’s veg, jain and fits your diet. The order preview is ready.\n\n1 x Peanut Chikki (Regular) from Desi Cafe 55, ₹100, about 57 minutes, to City centre, Bengaluru. Contains peanut. Reply yes to place this order.",
+    "Noted for this chat: no peanut. Start a new chat to clear it.\n\nAdded Gulab Jamun from Biryani Express 31. It’s veg and fits your diet, though it contains dairy and gluten. The order preview is ready.\n\n1 x Gulab Jamun from Biryani Express 31, ₹187, about 45 minutes, to City centre, Bengaluru. Contains dairy, gluten. Reply yes to place this order."
+   ],
+   "cart": [
+    "1 x Gulab Jamun"
+   ]
+  },
+  {
+   "id": "changes the kind of food",
+   "city": "Chennai",
+   "say": [
+    "prawn curry",
+    "no wait, my friend is vegetarian, make it a masala dosa"
+   ],
+   "passed": false,
+   "wrong": [
+    "cart is empty"
+   ],
+   "models": [
+    "openai/gpt-oss-120b",
+    "qwen/qwen3.8-27b",
+    "openai/gpt-oss-20b"
+   ],
+   "replies": [
+    "Prawn Curry (Special) added; it’s a top‑rated seafood dish from Biryani Cafe 72.\n\n1 x Prawn Curry (Special) from Biryani Cafe 72, ₹592, about 57 minutes, to City centre, Chennai. Contains shellfish. Reply yes to place this order.",
+    "The cart is from Biryani Cafe 72. Switching to Masala Junction 18 will empty it. Do you want to replace the current order with 1 Masala Dosa (Large) ₹341?\n\nTo be clear: nothing has been ordered or cancelled in this message."
+   ],
+   "cart": []
+  },
+  {
+   "id": "wants it cheaper",
+   "city": "Hyderabad",
+   "say": [
+    "chicken biryani",
+    "too expensive, get me the cheapest one"
+   ],
+   "passed": false,
+   "wrong": [
+    "the last message was not answered"
+   ],
+   "models": [
+    "openai/gpt-oss-120b",
+    "qwen/qwen3.8-27b",
+    "openai/gpt-oss-20b"
+   ],
+   "replies": [
+    "Added Hyderabadi Chicken Biryani (Combo) from Urban Express. It’s a top‑rated non‑veg dish, perfect for your craving.\n\n1 x Hyderabadi Chicken Biryani (Combo) from Urban Express 28, ₹409, about 61 minutes, to City centre, Hyderabad. It has none of the allergens we track. Reply yes to place this order.",
+    "The cheapest chicken biryani is ₹228 at Royal Corner. It’s a different restaurant, so we need to replace the current cart. Shall I clear the cart and add the ₹228 Hyderabadi Chicken Biryani (Combo) from Royal Corner?"
+   ],
+   "cart": [
+    "1 x Hyderabadi Chicken Biryani (Combo)"
+   ]
+  },
+  {
+   "id": "only asks a question",
+   "city": "Pune",
+   "say": [
+    "butter chicken",
+    "how spicy is it?"
+   ],
+   "passed": true,
+   "wrong": [],
+   "models": [
+    "openai/gpt-oss-120b",
+    "qwen/qwen3.8-27b"
+   ],
+   "replies": [
+    "Added Butter Chicken (Special) from Masala Kitchen 17. It’s a top‑rated non‑veg dish. Let me know if you’d like anything else.\n\n1 x Butter Chicken (Special) from Masala Kitchen 17, ₹286, about 29 minutes, to City centre, Pune. Contains dairy. Reply yes to place this order.",
+    "It's moderately spicy, a 3 out of 5."
+   ],
+   "cart": [
+    "1 x Butter Chicken (Special)"
+   ]
+  },
+  {
+   "id": "orders, then the same again",
+   "city": "Bengaluru",
+   "say": [
+    "one masala dosa",
+    "yes",
+    "same again, but three this time"
+   ],
+   "passed": true,
+   "wrong": [],
+   "models": [
+    "qwen/qwen3.8-27b",
+    "openai/gpt-oss-120b",
+    "openai/gpt-oss-20b"
+   ],
+   "replies": [
+    "Mas It’s veg, mild spice, and fits your preferences.\n\n1 x Masala Dosa from Sweet Corner 85, ₹272, about 22 minutes, to City centre, Bengaluru. It has none of the allergens we track. Reply yes to place this order.",
+    "Order placed with Sweet Corner 85: ₹272, arriving in about 22 minutes.",
+    "3 x Masala Dosa from Sweet Corner 85, ₹816, about 22 minutes, to City centre, Bengaluru. It has none of the allergens we track. Reply yes to place this order."
+   ],
+   "cart": [
+    "3 x Masala Dosa"
+   ]
+  },
+  {
+   "id": "Hindi, something sweet for two",
+   "city": "Delhi",
+   "say": [
+    "मुझे कुछ मीठा खाना है",
+    "गुलाब जामुन, दो प्लेट"
+   ],
+   "passed": true,
+   "wrong": [],
+   "models": [
+    "qwen/qwen3.8-27b",
+    "openai/gpt-oss-20b",
+    "openai/gpt-oss-120b"
+   ],
+   "replies": [
+    "Sure! Which sweet would you like? Gulab Jamun, Fruit Custard, or Rasmalai?",
+    "2 x Gulab Jamun (Combo) from Sweet Co 111, ₹200, about 51 minutes, to City centre, Delhi. Contains dairy, gluten. Reply yes to place this order."
+   ],
+   "cart": [
+    "2 x Gulab Jamun (Combo)"
+   ]
+  }
+ ]
+}

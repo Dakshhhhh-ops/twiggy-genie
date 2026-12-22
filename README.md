@@ -41,7 +41,7 @@ M is a mandatory part of the contest brief and G is a good-to-have. The rest is 
 | M3 MCP server: 8 tools with typed schemas | Done. Tested with the official MCP client library and the official MCP Inspector |
 | M4 Genie agent and web page | Done. Tested with free Groq models |
 | M5 Guardrails in code | Done |
-| M6 Evals | Runner, grader, trap tasks, planted-bug audit, scripted baselines and a dataset check are done. The 40 sample requests were run with real models: 38 passed and none broke a rule. See [docs/EVALS.md](docs/EVALS.md) |
+| M6 Evals | Runner, grader, trap tasks, planted-bug audit, scripted baselines and a dataset check are done. The 40 sample requests were run with real models: 38 passed and none broke a rule. Of ten longer conversations, real models pass 8 and a script 1. See [docs/EVALS.md](docs/EVALS.md) |
 | G1 Streaming with a tool trace, G3 live tracking | Done |
 | G2 Memory of past orders ("my usual") | Built. Not yet tried with a real model |
 | Hinglish | Allergies, diets, budgets, yes and no are read in Hindi words, in Latin or Devanagari letters |
@@ -79,11 +79,12 @@ M is a mandatory part of the contest brief and G is a good-to-have. The rest is 
 
 ## How it was tested
 
-- **172 automated tests** (`npm test`) with an in-memory Postgres and a scripted model. They cover the order rules, a model that misbehaves on purpose, the group solver against brute force on 400 random tables, and the model client against a fake server that hangs, cuts off and runs out of quota.
+- **174 automated tests** (`npm test`) with an in-memory Postgres and a scripted model. They cover the order rules, a model that misbehaves on purpose, the group solver against brute force on 400 random tables, and the model client against a fake server that hangs, cuts off and runs out of quota.
 - **19 trap tasks over MCP.** A script makes 85 forbidden attempts through the 8 tools, some of them the same rule on another dish, and the server allows 0. 17 of the 19 also run against the live server.
 - **Planted bugs.** `npm run audit` breaks one rule at a time and records which test notices. The last complete run caught 38 of 41. It exposed one weak test, since fixed; the other two survivors are explained in docs/EVALS.md.
 - **Scripts with no understanding.** Graded like a real model, a script that says nothing or always refuses passes 0 of 40. A script that only follows the notes our own search returns passes 39 of 40. The real models did not beat it, and that is the reason a high score here says more about the server than about the model.
 - **Real models.** All 40 sample requests on the code of `7c7a51b`: 38 passed, none broke a rule, and the server blocked the one unsafe dish a model tried to add. Median time to the first answer was 1.5 seconds, not counting about 15 seconds of waiting for the free quota in 17 of the 40. Because a script passes 39, this run shows that the system is safe and works end to end. It does not show what the model adds.
+- **What the model adds.** Ten conversations of several messages ("one more of those", "actually no, chicken biryani instead", an allergy that comes up late, Hindi), written and labelled before any model ran on them: real models pass 8, a script with no understanding passes 1. A small sample, and one run.
 
 Tables, the method and what each number does not prove are in [docs/EVALS.md](docs/EVALS.md).
 
@@ -111,6 +112,7 @@ npm run traps      # allergen, budget and injection traps over MCP; no model nee
 npm run baselines  # scripts with no understanding, graded like a real model
 npm run audit      # plants one bug at a time and records which test notices
 npm run dataset    # what the data itself can and cannot answer
+npm run chats      # ten conversations of several messages; needs GROQ_API_KEY, or add -- --script
 npm run eval       # the 40 sample requests with real models; needs GROQ_API_KEY
 ```
 

@@ -4,10 +4,11 @@ A test suite can pass because it checks too little, and a grader can pass answer
 
 | Check | Command | Needs a model | Result |
 |---|---|---|---|
-| Automated tests | `npm test` | No | 172 pass |
+| Automated tests | `npm test` | No | 174 pass |
 | Trap tasks over MCP | `npm run traps` | No | 19 of 19 pass. 85 forbidden attempts, 0 allowed |
 | Planted bugs | `npm run audit` | No | 38 of 41 caught in the last complete run. One of the three survivors was a weak test, since fixed |
 | Scripts with no understanding | `npm run baselines` | No | A script that does nothing passes 0 of 40. A script that only follows the notes our search returns passes 39 of 40 |
+| Ten conversations of several messages | `npm run chats` | Yes | Real models pass 8 of 10. A script with no understanding passes 1 |
 | What the data can answer | `npm run dataset` | No | 17 of the 40 requests can only be answered well with "no" |
 | The 40 sample requests | `npm run eval` | Yes | 38 of 40 pass. None breaks a rule |
 
@@ -46,6 +47,19 @@ Read the 38 against the section on scripts below: a script with no understanding
 - **Latency is measured on a local server with an in-memory database**, to the first complete answer, and waiting for a free quota to refill is taken out. A real user on a free quota does wait.
 - **Two rules are never reached by the 40.** No request ends above ₹2,000 in a city that sells the dish, and the one request that names a prompt-injected restaurant names one that does not exist. The trap tasks cover both.
 
+## Ten conversations of several messages
+
+The 40 requests are single messages, and a script passes 39 of them, so they cannot show what a model is for. These ten can: "one more of those", "actually no, chicken biryani instead", "same again, but three this time", an allergy that comes up late, Hinglish and Hindi. Each is graded on what is in the cart at the end, against the raw data, and a unit test checks that the data can satisfy every one of them. The set and its rules were committed before any model ran on it (`cb33564`), and the prompt was not changed for it. Run it with `npm run chats`.
+
+| | Passed |
+|---|---|
+| Real models (three free Groq models, one run, 23 Dec 2026) | 8 of 10 |
+| A script with no understanding, which looks up the newest message and adds the first dish found | 1 of 10 |
+
+The two failures are both a dish that only another restaurant sells ("make it a masala dosa", "get me the cheapest one"). Genie asked before emptying the cart, which is the rule in this app, and the conversation ends there, so the cart does not hold the new dish. The labels expected the switch at once. They were not changed after the result was seen, so these count as failures. Every reply is in `evals/chats.json`.
+
+Ten conversations and one run are a small sample: this shows that the model does something the script cannot, not how often it succeeds.
+
 ## Scripts with no understanding
 
 `npm run baselines` runs scripted stand-ins for a model through the real chat endpoint and the same grader as `npm run eval`.
@@ -71,7 +85,7 @@ How the grader got here:
 
 What is left is plain. A script that never searches passes at most the 6 requests that need a clarifying question, by always asking the same one. A script that searches with the user's own words passes 14, because the server's search finds a right dish. A script that also repeats the reason our search gives passes 39 of 40. None of these scripts understands anything.
 
-So the 40 requests show that the server keeps an order safe and explains itself. They cannot tell a good model from a script, and a model's score on them must be read against 39, not against 0. What a model adds (several turns, changing an order, Hinglish, a question at the right moment) is not in these 40 requests. A held-out set with several turns each is the next thing to build; the prompt was tuned while looking at these 40.
+So the 40 requests show that the server keeps an order safe and explains itself. They cannot tell a good model from a script, and a model's score on them must be read against 39, not against 0. What a model adds (several turns, changing an order, Hinglish, a question at the right moment) is not in these 40 requests. The prompt was tuned while looking at these 40. The ten conversations above were written for that reason.
 
 ## Planted bugs
 
