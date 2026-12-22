@@ -184,6 +184,7 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm, ideas: ReturnType<
   const reset = (userId: string) => db.query(`UPDATE chats SET messages='[]', waiting=NULL, limits='{"allergens":[]}', version=version+1 WHERE user_id=$1`, [userId]);
 
   async function turn(account: User, text: string, emit: Emit, confirmTotal?: number) {
+    const started = Date.now(), log = { models: [] as string[], input_tokens: 0, output_tokens: 0, tools: [] as string[], claim_dropped: false, status_line: false };
     const chat = await load(account.id);
     text = text.replaceAll('\0', '');
     // Limits stated in the chat ("no peanuts", "I'm vegetarian", "under 300") join the profile and are enforced in code.
@@ -216,6 +217,7 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm, ideas: ReturnType<
     const [near, far] = InMemoryTransport.createLinkedPair();
     await Promise.all([buildMcpServer(shop, user, { groups: true }).connect(far), mcp.connect(near)]);
     const call = async (name: string, args: Record<string, unknown>) => {
+      log.tools.push(name);
       emit({ type: 'tool', name, args });
       const r = await mcp.callTool({ name, arguments: args }) as any;
       const raw: string = r.content[0]?.text ?? '';
@@ -246,6 +248,8 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm, ideas: ReturnType<
     chat.messages = trim(chat.messages);
     try { saved = await save(user.id, chat); } catch (e) { failure ??= e; } // the first error is the one to report
     await mcp.close();
+    // One line per turn to see cost and behaviour in production. Never what anyone wrote.
+    console.log(`genie_turn ${JSON.stringify({ ...log, ms: Date.now() - started, saved, failed: !!failure })}`);
     if (saved || acted) answer.forEach(emit);
     emit({ type: 'cart', cart: await shop.cart(user) });
     if (failure) throw failure;
@@ -304,12 +308,17 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm, ideas: ReturnType<
       };
       for (let step = 0; step < MAX_STEPS; step++) {
         const reply = await llm([...system, ...chat.messages.map((m) => ('shown' in m ? { role: m.role, content: m.content } : m))], tools, sentenceStream((e) => emit({ ...e, delta: named(e.delta as string) }), allowed), { mustUseTool: step === 0 && mustSearch(request) });
+        if (reply.model && !log.models.includes(reply.model)) log.models.push(reply.model);
+        log.input_tokens += reply.usage?.input ?? 0;
+        log.output_tokens += reply.usage?.output ?? 0;
         if (!reply.tool_calls?.length) {
+          log.claim_dropped = !sentences(reply.content).every(honest);
           if (changed && !preview) preview = await previewed(); // A changed cart always ends in a preview.
           if (preview) return say(...askForYes(sentences(reply.content).filter(allowed).join(' '), preview));
-          if (!sentences(reply.content).every(honest)) return say('Nothing was ordered or cancelled just now. What would you like to do?');
+          if (log.claim_dropped) return say('Nothing was ordered or cancelled just now. What would you like to do?');
           const text = reply.content || 'Sorry, I lost my train of thought. Could you say that again?';
-          return say(named(needsTheTruth(text, statuses) ? `${text}\n\n${NOTHING_DONE}` : text), text);
+          log.status_line = needsTheTruth(text, statuses);
+          return say(named(log.status_line ? `${text}\n\n${NOTHING_DONE}` : text), text);
         }
         chat.messages.push({ role: 'assistant', content: reply.content, tool_calls: reply.tool_calls });
         let toCancel: any = null; // the order the model wants to cancel

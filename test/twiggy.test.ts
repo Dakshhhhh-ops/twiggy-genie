@@ -427,6 +427,17 @@ test('the model cannot empty a cart before the user has answered', async () => {
   assert.deepEqual((await say(token, 'yes, switch', swap, { content: 'Switched.' })).cart.items.map((i: any) => i.dish_id), [other.id]);
 });
 
+test('each turn leaves one log line, without anything the user wrote', async (t) => {
+  const { token } = await mcp({}), log = t.mock.method(console, 'log', () => {});
+  await say(token, 'secret words', { ...use('view_cart'), model: 'm1', usage: { input: 10, output: 2 } }, { content: 'Your order was placed.', model: 'm1', usage: { input: 20, output: 3 } });
+  const lines = log.mock.calls.map((c) => String(c.arguments[0])).filter((l) => l.startsWith('genie_turn '));
+  assert.equal(lines.length, 1);
+  assert.doesNotMatch(lines[0], /secret|placed/);
+  const { ms, ...rest } = JSON.parse(lines[0].slice(11));
+  assert.ok(ms >= 0);
+  assert.deepEqual(rest, { models: ['m1'], input_tokens: 30, output_tokens: 5, tools: ['view_cart'], claim_dropped: true, status_line: false, saved: true, failed: false });
+});
+
 test('at most eight tool calls run from one reply', async () => {
   const { token } = await mcp({});
   const many = Array.from({ length: 20 }, (_, i) => ({ id: `c${i}`, type: 'function' as const, function: { name: 'view_cart', arguments: '{}' } }));
