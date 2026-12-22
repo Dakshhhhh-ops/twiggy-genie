@@ -93,7 +93,6 @@ export function createTables(db: Db, restaurants: Map<string, Restaurant>, menus
         if (a.allergen) allergens.add(a.allergen);
         diet = stricter(diet, a.diet);
         if (a.name) avoid.push(a.name);
-        if (!a.allergen && !a.diet && !a.name) avoid.push(word);
       }
       const values = [input.name, diet, JSON.stringify([...allergens].sort()), input.budget, input.craving, JSON.stringify(avoid), JSON.stringify(foods)];
       let key: string | undefined;

@@ -258,8 +258,7 @@ export async function createCommerce(db: Db) {
 
   const place = (caller: User, confirmationId: string) => db.tx((q) => placeIn(q, caller, confirmationId));
 
-  /** Places the order inside the caller's transaction. */
-  /** `byAssistant` is the assistant token behind the order, when there is one. */
+  /** Places the order inside the caller's transaction. `byAssistant` is the assistant token behind the order, when there is one. */
   async function placeIn(q: Queryable, caller: User, confirmationId: string, byAssistant = caller.token?.scope === 'assistant' ? caller.token.id : null) {
     const user = await lockUser(q, caller);
     const { cart: c, snapshot, step, code } = await confirmed(q, user, confirmationId);

@@ -1,0 +1,2 @@
+# Text files are stored and checked out with LF line endings on every machine, so a Windows editor cannot turn a one-line change into a whole-file diff.
+* text=auto eol=lf
