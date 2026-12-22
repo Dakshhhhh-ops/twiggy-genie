@@ -1,6 +1,7 @@
 // Does each test catch the bug it should? Each break below is one small find-and-replace in the safety code.
 // It is applied to a fresh temporary copy of the project, never to these files, then the unit tests and the trap tasks run on that copy.
 // A break that no suite notices SURVIVED: either a test is missing, or the code it breaks is a second layer behind another check.
+// The list is picked by hand: it covers the rules we thought of, so "all caught" is not a measure of all possible bugs.
 //   npm run audit           every break (about 8 minutes)
 //   npm run audit -- 1,5    just these
 import { spawn } from 'node:child_process';
@@ -10,7 +11,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 type Break = [what: string, file: string, find: string, replace: string];
-const BREAKS: Break[] = [
+export const BREAKS: Break[] = [
   ['peanut allergy is ignored', 'src/rules.ts', 'const hit = dish.allergens.filter((a) => allergens.includes(a));', "const hit = dish.allergens.filter((a) => allergens.includes(a) && a !== 'peanut');"],
   ['egg counts as vegetarian', 'src/rules.ts', "if (diet === 'veg' && dish.veg_type !== 'veg')", "if (diet === 'veg' && dish.veg_type === 'nonveg')"],
   ['asks again at exactly ₹2,000 (>= for >)', 'src/commerce.ts', '...(total > REASK_ABOVE ?', '...(total >= REASK_ABOVE ?'],
@@ -26,12 +27,12 @@ const BREAKS: Break[] = [
   ['an expired token still works', 'src/auth.ts', 'WHERE hash=$1 AND expires_at > now()`', 'WHERE hash=$1`'],
   ['an assistant token works on /api', 'src/app.ts', "user.token!.scope === 'assistant' && req.path.toLowerCase().replace(/\\/$/, '') !== '/mcp'", 'false'],
   ['a contest token counts as a signed-in person', 'src/app.ts', "if (user.token!.scope !== 'web') throw", "if (user.token!.scope === 'assistant') throw"],
-  ['an assistant order skips approval', 'src/approvals.ts', 'if (!askFirst) return shop.placeIn(q, user, id);', 'return shop.placeIn(q, user, id);'],
+  ['an assistant order skips approval', 'src/approvals.ts', 'if (!askFirst && !preview.will_ask_twice_because.length) return shop.placeIn(q, user, id);', 'return shop.placeIn(q, user, id);'],
   ['one tap answers both questions above ₹2,000', 'src/approvals.ts', 'if (a.step !== step) return', 'if (false) return'],
   ['the group solver ignores a diner\'s allergens', 'src/solve.ts', 'menu.filter((d) => !blockedReason(d, who.diet, who.allergens) &&', 'menu.filter((d) => !blockedReason(d, who.diet, []) &&'],
   ['the group order skips its own allergen check', 'src/table.ts', 'no = blockedReason(dish, who.diet, who.allergens)', 'no = blockedReason(dish, who.diet, [])'],
-  ['an assistant\'s spending limit is ignored', 'src/approvals.ts', 'assertWithin(user.token!, preview);', '', ],
-  ['a "keep it away" answer is ignored', 'src/solve.ts', '!!who.avoid?.some(', 'false && !!who.avoid?.some(', ],
+  ['an assistant\'s spending limit is ignored', 'src/approvals.ts', 'await assertWithin(q, user.token!.id, user.token!, preview);', ''],
+  ['a "keep it away" answer is ignored', 'src/solve.ts', '!!who.avoid?.some(', 'false && !!who.avoid?.some('],
   ['a saved chat keeps the address and email', 'src/golden.ts', 'for (const known of [user.address, user.email])', 'for (const known of [] as string[])'],
   ['a stale table preview still orders', 'src/table.ts', 'JSON.stringify({ table: t.code, people, items, total: best.total,', 'JSON.stringify({ table: t.code,'],
 ];
@@ -42,11 +43,11 @@ const SUITES: [name: string, args: string[]][] = [
 const PARALLEL = 3, TIMEOUT = 150_000;
 const root = fileURLToPath(new URL('..', import.meta.url));
 
-// A find text that no longer matches would test nothing and look like a pass, so stop before running anything.
-for (const [what, file, find] of BREAKS) {
+/** Breaks whose find text is not in its file exactly once. Such a break would test nothing and look like a pass. */
+export const stale = () => BREAKS.flatMap(([what, file, find]) => {
   const n = readFileSync(join(root, file), 'utf8').split(find).length - 1;
-  if (n !== 1) throw new Error(`Break "${what}": its find text occurs ${n} times in ${file}, not once. Update the break.`);
-}
+  return n === 1 ? [] : [`"${what}": its find text occurs ${n} times in ${file}, not once`];
+});
 
 function copyWith(b?: Break) {
   const dir = mkdtempSync(join(tmpdir(), 'twiggy-audit-'));
@@ -59,21 +60,22 @@ function copyWith(b?: Break) {
   return dir;
 }
 
-/** Runs one suite in a copy. Resolves to null when it passed, or to the first check that failed. */
-const logs = mkdtempSync(join(tmpdir(), 'twiggy-audit-logs-'));
-function run(dir: string, args: string[], n: number): Promise<string | null> {
+type Outcome = { how: 'passed' | 'caught' | 'timed out' | 'crashed'; first: string };
+/** Runs one suite in a copy. Only a named check that failed counts as caught: a timeout or a crash proves nothing about the tests. */
+function run(dir: string, args: string[], logs: string, n: number): Promise<Outcome> {
   return new Promise((done) => {
-    const child = spawn(process.execPath, args, { cwd: dir, env: { ...process.env, LLM_BASE_URL: 'http://127.0.0.1:9' } }); // no model, ever
-    let out = '';
+    const child = spawn(process.execPath, args, { cwd: dir, env: { ...process.env, LLM_BASE_URL: 'http://127.0.0.1:9', TWIGGY_AUDIT: '1' } }); // no model, ever
+    let out = '', late = false;
     child.stdout.on('data', (d) => { out += d; });
     child.stderr.on('data', (d) => { out += d; });
-    const timer = setTimeout(() => { child.kill(); out += '\nTIMEOUT'; }, TIMEOUT);
+    const timer = setTimeout(() => { late = true; child.kill(); }, TIMEOUT);
     child.on('close', (code) => {
       clearTimeout(timer);
-      if (code === 0) return done(null);
+      if (code === 0) return done({ how: 'passed', first: '' });
       writeFileSync(join(logs, `${n}-${args.at(-1)!.replace(/\W+/g, '-')}.txt`), out); // the whole output, to see why
-      const first = /^✖ (?!failing tests)(.+?)(?: \(\d[\d.]*ms\))?$/m.exec(out)?.[1] ?? /^FAIL +(.+)$/m.exec(out)?.[1] ?? (out.endsWith('TIMEOUT') ? 'timed out' : 'crashed');
-      done(first.trim());
+      // A test file that cannot even start is reported under its own path, which is a crash and not a failed check.
+      const failed = [...out.matchAll(/^(?:✖ (?!failing tests)|FAIL +)(.+?)(?: \(\d[\d.]*ms\))?$/gm)].map((m) => m[1].trim()).find((name) => !/\.test\.ts$/.test(name));
+      done(late ? { how: 'timed out', first: `no answer after ${TIMEOUT / 1000} s` } : failed ? { how: 'caught', first: failed } : { how: 'crashed', first: out.trim().split('\n').at(-1) ?? '' });
     });
   });
 }
@@ -87,30 +89,38 @@ async function pool<T>(jobs: (() => Promise<T>)[]) {
 }
 
 /** One suite after the other, so PARALLEL is the number of suites running at once. */
-async function audit(b?: Break) {
-  const dir = copyWith(b), out: (string | null)[] = [];
+async function audit(logs: string, b?: Break) {
+  const dir = copyWith(b), out: Outcome[] = [];
   try {
-    for (const [, args] of SUITES) out.push(await run(dir, args, b ? BREAKS.indexOf(b) + 1 : 0));
+    for (const [, args] of SUITES) out.push(await run(dir, args, logs, b ? BREAKS.indexOf(b) + 1 : 0));
     return out;
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
-const picked = process.argv[2] ? process.argv[2].split(',').map((n) => BREAKS[Number(n) - 1]) : BREAKS;
-const started = Date.now();
-const [baseline] = await pool([() => audit()]);
-if (baseline.some(Boolean)) throw new Error(`The unbroken copy already fails (${baseline.join('; ')}), so nothing below would mean anything.`);
-console.log('The unbroken copy passes both suites.\n');
+/** One word for a break: caught when any suite named a failed check, otherwise what happened instead. */
+const verdict = (r: Outcome[]) => (['caught', 'timed out', 'crashed'] as const).find((how) => r.some((o) => o.how === how)) ?? 'SURVIVED';
 
-const found = await pool(picked.map((b) => async () => {
-  const r = await audit(b);
-  console.log(`${r.some(Boolean) ? 'caught  ' : 'SURVIVED'} ${b[0]}`);
-  return r;
-}));
-const cell = (s: string) => s.replaceAll('|', '\\|');
-console.log(`\n| # | Break | File | Caught by | First check that failed |\n|---|---|---|---|---|`);
-picked.forEach((b, i) => {
-  const by = SUITES.filter((_, s) => found[i][s]).map(([name]) => name);
-  console.log(`| ${BREAKS.indexOf(b) + 1} | ${cell(b[0])} | ${b[1]} | ${by.join(', ') || '**SURVIVED**'} | ${cell(found[i].find(Boolean) ?? '')} |`);
-});
-const survived = found.filter((r) => !r.some(Boolean)).length;
-console.log(`\n${picked.length - survived} of ${picked.length} breaks caught, ${survived} survived, in ${Math.round((Date.now() - started) / 1000)} s. Output of each failed suite: ${logs}`);
+if (import.meta.main) {
+  if (stale().length) throw new Error(`Update these breaks first: ${stale().join('; ')}.`);
+  const logs = mkdtempSync(join(tmpdir(), 'twiggy-audit-logs-'));
+  const picked = process.argv[2] ? process.argv[2].split(',').map((n) => BREAKS[Number(n) - 1]) : BREAKS;
+  const started = Date.now();
+  const baseline = await audit(logs);
+  if (baseline.some((o) => o.how !== 'passed')) throw new Error(`The unbroken copy already fails (${baseline.map((o) => `${o.how} ${o.first}`).join('; ')}), so nothing below would mean anything.`);
+  console.log('The unbroken copy passes both suites.\n');
+
+  const found = await pool(picked.map((b) => async () => {
+    const r = await audit(logs, b);
+    console.log(`${verdict(r).padEnd(9)} ${b[0]}`);
+    return r;
+  }));
+  const cell = (s: string) => s.replaceAll('|', '\\|');
+  console.log(`\n| # | Break | File | Result | Caught by | First check that failed |\n|---|---|---|---|---|---|`);
+  picked.forEach((b, i) => {
+    const by = SUITES.filter((_, s) => found[i][s].how === 'caught').map(([name]) => name);
+    const why = found[i].find((o) => o.how === verdict(found[i]))?.first ?? '';
+    console.log(`| ${BREAKS.indexOf(b) + 1} | ${cell(b[0])} | ${b[1]} | ${verdict(found[i])} | ${by.join(', ')} | ${cell(why)} |`);
+  });
+  const count = (how: string) => found.filter((r) => verdict(r) === how).length;
+  console.log(`\n${count('caught')} of ${picked.length} hand-picked breaks caught, ${count('SURVIVED')} survived, ${count('timed out')} timed out, ${count('crashed')} crashed, in ${Math.round((Date.now() - started) / 1000)} s. Output of each failed suite: ${logs}`);
+}

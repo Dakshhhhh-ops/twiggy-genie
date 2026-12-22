@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { stale } from '../evals/audit.ts';
 import { grade, otherScript, showsId, type Intent, type Observed } from '../evals/grade.ts';
 
 const read = (f: string) => JSON.parse(readFileSync(new URL(`../data/${f}.json`, import.meta.url), 'utf8'));
@@ -62,3 +63,6 @@ test('scripted non-answers fail: a bare refusal, "say that again", a random safe
   assert.match(grade(intent(2), bought(hot, 'Mumbai')).problems.join(), /wrong dish/, 'a hot dish is not a light lunch');
   assert.match(grade(intent(13), bought(dish('Fruit Custard', 'Bengaluru', 150), 'Bengaluru')).problems.join(), /^$/);
 });
+
+// Skipped inside the audit itself: there one find text is missing on purpose, and this test would then "catch" every break.
+test('every break in the audit still matches its file', { skip: !!process.env.TWIGGY_AUDIT }, () => { assert.deepEqual(stale(), []); });
