@@ -174,15 +174,15 @@ test('an assistant reads seat numbers for a group order, never the names guests 
 });
 
 test('a seat keeps answers only for foods we ask about, and the host cannot spend past their own budget at a table', async () => {
-  const { token: host } = await token({ allergens: [], budget: 120 });
+  const { token: host } = await token({ allergens: [], budget: 20 });
   const { code } = await call('POST', '/api/tables', { token: host, body: {} });
   const { key } = await call('PUT', `/api/tables/${code}/me`, { body: { name: 'Asha', diet: 'veg', allergens: [], foods: { peanut: 'avoid', 'anything at all': 'want' } } });
   assert.equal(typeof key, 'string');
   assert.deepEqual((await db.query(`SELECT foods FROM diners WHERE code=$1 AND name='Asha'`, [code])).rows[0].foods, { peanut: 'avoid' });
   await call('PUT', `/api/tables/${code}/me`, { token: host, body: { name: 'Host', diet: 'veg', allergens: [], budget: 1000 } });
   const view = await call('GET', `/api/tables/${code}`, { token: host });
-  assert.ok(view.plan, 'a plan exists: the city has dishes under ₹120');
-  assert.ok(view.plan.picks.find((p: any) => p.for === 'Host').price <= 120, 'the seat says ₹1,000, the profile says ₹120, and the lower one counts');
+  assert.equal(view.plan, null, 'the seat says ₹1,000, the profile says ₹20, and the lower one counts: nothing costs that little');
+  assert.match(view.problem.for_you, /Raise your budget/);
 });
 
 test('a client built for a newer MCP revision is answered, and null means "no order id"', async () => {
