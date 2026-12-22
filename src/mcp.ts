@@ -69,7 +69,8 @@ export function buildMcpServer(shop: ToolShop, user: User, options: { groups?: b
     },
     outputSchema: {
       restaurants: z.array(Restaurant.extend({
-        matching_dishes: z.number().describe('Only the first 5 are listed; use filters, sort or get_menu for the rest'), dishes: z.array(Dish),
+        matching_dishes: z.number().describe('Only the first 5 are listed; use filters, sort or get_menu for the rest'), 
+        dishes: z.array(Dish.extend({ over_budget: z.boolean().optional().describe('This dish alone costs more than user_budget. Left out when no budget is set') })),
       })), total_restaurants: z.number(), dishes_hidden_by_diet_or_allergens: z.number(),
       user_budget: z.number().nullable().describe('For the whole order, in rupees. Above it, the user is asked twice.'),
       note: z.string().nullable().describe('Why nothing was found'),

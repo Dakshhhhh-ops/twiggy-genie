@@ -157,3 +157,18 @@ test('a very long search cannot hold up the server', async () => {
   assert.ok(performance.now() - start < 3000, 'ten searches of 200 words took 7 seconds when each word rebuilt the text of every dish');
   assert.equal(search(user, { query: 'biryani '.repeat(200) }).total_restaurants, sellers('Mumbai', named('biryani')).length);
 });
+
+test('dishes within the budget come first, and dearer ones are marked', async () => {
+  const profile = { diet: 'nonveg', city: 'Mumbai', budget: 150 };
+  const { search, call } = await client(profile);
+  const all = await call('search_restaurants', { limit: 20 });
+  const affordable = sellers('Mumbai', (d) => d.price <= 150);
+  assert.ok(affordable.length && affordable.length < 20);
+  assert.deepEqual(all.restaurants.slice(0, affordable.length).map((r: any) => r.restaurant_id).sort(), affordable, 'restaurants with a dish within the budget lead');
+  for (const { dishes: list } of all.restaurants) {
+    for (const d of list) assert.equal(d.over_budget, d.price > 150, d.name);
+    assert.deepEqual(list.map((d: any) => d.over_budget), list.map((d: any) => d.over_budget).toSorted(), 'within budget first');
+  }
+  assert.ok(listed(await search('', { max_price: 400 })).some((d: any) => d.over_budget), 'a price filter is the user\'s own choice of range');
+  assert.ok(listed(await (await client()).search('')).every((d) => !('over_budget' in d)), 'no budget, no mark');
+});

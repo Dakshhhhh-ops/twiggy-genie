@@ -123,7 +123,10 @@ export async function createCommerce(db: Db) {
     let blocked = 0, filtered = 0, closed = 0, unwanted = 0;
     const blockedAt = new Set<string>(); // restaurants that have it, but not for this user
     const found = [];
-    const best = (a: { price: number; rating: number }, b: typeof a) => (f.sort === 'price' && a.price - b.price) || b.rating - a.rating;
+    const budget = user.limits?.budget ?? user.budget;
+    // Without a price filter, dishes within the user's budget come first. One above it is still shown, because the user may say yes to it.
+    const overBudget = (d: { price: number }) => budget !== null && d.price > budget;
+    const best = (a: { price: number; rating: number }, b: typeof a) => (f.max_price === Infinity && Number(overBudget(a)) - Number(overBudget(b))) || (f.sort === 'price' && a.price - b.price) || b.rating - a.rating;
     for (const r of restaurants.values()) {
       if (unchecked.length || r.city !== user.city || (place && r !== place)) continue;
       const fits = r.rating >= (f.min_rating ?? 0) && (!isCuisine || serves(r));
@@ -136,14 +139,14 @@ export async function createCommerce(db: Db) {
         if (!fits || d.price > f.max_price || d.prep_minutes + travel > (f.max_eta_minutes ?? Infinity) ||
           d.spice_level < (f.min_spice ?? 0) || d.spice_level > (f.max_spice ?? 5)) { filtered++; continue; }
         if (breaksRules(d)) { blocked++; blockedAt.add(r.id); continue; }
-        matches.push({ ...dishView(d), eta_minutes: d.prep_minutes + travel });
+        matches.push({ ...dishView(d), eta_minutes: d.prep_minutes + travel, ...(budget !== null && { over_budget: overBudget(d) }) });
       }
       if (matches.length) found.push({ ...restaurantView(r), matching_dishes: matches.length, dishes: matches.sort(best).slice(0, 5) });
     }
     found.sort((a, b) => best(a.dishes[0], b.dishes[0]) || b.rating - a.rating);
     return {
       restaurants: found.slice(0, f.limit ?? 8), total_restaurants: found.length, dishes_hidden_by_diet_or_allergens: blocked,
-      user_budget: user.limits?.budget ?? user.budget,
+      user_budget: budget,
       note: found.length ? null : whyEmpty(), alternatives: found.length ? [] : alternatives(),
     };
 
