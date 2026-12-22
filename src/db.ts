@@ -45,7 +45,7 @@ CREATE TABLE IF NOT EXISTS tables (
 CREATE TABLE IF NOT EXISTS diners (
   id uuid PRIMARY KEY, code text NOT NULL REFERENCES tables ON DELETE CASCADE, key_hash text, name text NOT NULL,
   diet text NOT NULL, allergens jsonb NOT NULL, budget int, craving text NOT NULL, avoid jsonb NOT NULL DEFAULT '[]', foods jsonb NOT NULL DEFAULT '{}', joined_at timestamptz NOT NULL DEFAULT now());
--- Chats a person chose to save as test cases. No user id: a saved chat cannot be traced to an account.
+-- Chats a person chose to save as test cases. No user id and only the day. That is not anonymous: see golden.ts.
 CREATE TABLE IF NOT EXISTS saved_chats (
   id uuid PRIMARY KEY, profile jsonb NOT NULL, messages jsonb NOT NULL, note text, created_at timestamptz NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS hits (key text PRIMARY KEY, n int NOT NULL, resets_at timestamptz NOT NULL);
@@ -54,27 +54,39 @@ ALTER TABLE tokens ADD COLUMN IF NOT EXISTS max_day int, ADD COLUMN IF NOT EXIST
 -- The assistant that placed an order, so its spending in a day adds up and it can cancel only its own orders.
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS token_id uuid;
 CREATE INDEX IF NOT EXISTS orders_by_user ON orders (user_id, placed_at DESC);
-CREATE INDEX IF NOT EXISTS approvals_by_user ON approvals (user_id, created_at DESC);`;
+CREATE INDEX IF NOT EXISTS approvals_by_user ON approvals (user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS confirmations_by_user ON confirmations (user_id);
+-- Old rows are cleared at each start: rate-limit counters a day after they ran out, and previews a day after they expired unless an approval points at them.
+DELETE FROM hits WHERE resets_at < now() - interval '1 day';
+DELETE FROM confirmations c WHERE expires_at < now() - interval '1 day' AND NOT EXISTS (SELECT 1 FROM approvals a WHERE a.confirmation_id = c.id);`;
 
 /** Postgres when a URL is given, otherwise an in-process Postgres (PGlite) for development and tests. */
 export async function openDb(url?: string): Promise<Db> {
   let db: Db;
   if (url) {
-    const pool = new pg.Pool({ connectionString: url, max: 5 });
+    // Time limits, so a database that hangs fails a request in seconds and does not hold it until the platform gives up.
+    const pool = new pg.Pool({ connectionString: url, max: 5, connectionTimeoutMillis: 10_000, statement_timeout: 15_000 });
     pool.on('error', (e) => console.warn(`Idle database connection lost: ${e.message}`)); // the pool reconnects by itself
     db = {
       query: (t, p) => pool.query(t, p),
       async tx(fn) {
         const c = await pool.connect();
+        // A connection that drops while we hold it emits "error". With no listener, Node would stop the whole server.
+        const lost = () => {};
+        c.on('error', lost);
+        let broken = false;
         try {
           await c.query('BEGIN');
           const out = await fn(c);
           await c.query('COMMIT');
           return out;
         } catch (e) {
-          await c.query('ROLLBACK');
+          await c.query('ROLLBACK').catch(() => { broken = true; }); // the first error is the one to report
           throw e;
-        } finally { c.release(); }
+        } finally {
+          c.removeListener('error', lost);
+          c.release(broken); // a broken connection is thrown away, not reused
+        }
       },
     };
     // One round trip, and a lock so that instances starting together do not create the same table twice.
