@@ -2,7 +2,7 @@
 // Everyone seated sees who gets which dish. Nobody sees another person's diet, allergens or budget, and advice about a budget goes to its owner alone.
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { ProfileInput, type User } from './auth.ts';
+import { Profile, type User } from './auth.ts';
 import type { Restaurant } from './commerce.ts';
 import type { Db, Queryable } from './db.ts';
 import { plain, whole } from './hinglish.ts';
@@ -10,7 +10,7 @@ import { AppError, blockedReason, orderStatus, parseAllergens, travelMinutes, ty
 import { avoids, explain, solve, type Diner } from './solve.ts';
 
 const MAX_DINERS = 10;
-export const DinerInput = ProfileInput.pick({ diet: true, allergens: true, budget: true }).extend({
+export const DinerInput = Profile.pick({ diet: true, allergens: true, budget: true }).extend({
   // One line of plain text: a name is shown to everyone and quoted in Genie's question.
   name: z.string().transform((s) => s.replace(/[\p{C}\s]+/gu, ' ').trim()).pipe(z.string().min(1).max(40)),
   craving: z.string().trim().max(100).default(''),

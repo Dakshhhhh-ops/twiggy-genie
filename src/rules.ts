@@ -18,17 +18,19 @@ export interface Dish {
 
 const ALIASES: Record<string, Allergen[]> = {
   peanuts: ['peanut'], groundnut: ['peanut'], groundnuts: ['peanut'],
-  nut: ['peanut', 'tree_nut'], nuts: ['peanut', 'tree_nut'], tree_nuts: ['tree_nut'], cashew: ['tree_nut'], cashews: ['tree_nut'], almond: ['tree_nut'], almonds: ['tree_nut'], walnuts: ['tree_nut'], pistachio: ['tree_nut'],
-  milk: ['dairy'], lactose: ['dairy'], wheat: ['gluten'], soya: ['soy'], eggs: ['egg'],
-  prawn: ['shellfish'], prawns: ['shellfish'], shrimp: ['shellfish'], crab: ['shellfish'],
+  nut: ['peanut', 'tree_nut'], nuts: ['peanut', 'tree_nut'], tree_nuts: ['tree_nut'], cashew: ['tree_nut'], cashews: ['tree_nut'], almond: ['tree_nut'], almonds: ['tree_nut'], walnut: ['tree_nut'], walnuts: ['tree_nut'], pistachio: ['tree_nut'], pistachios: ['tree_nut'], hazelnut: ['tree_nut'], hazelnuts: ['tree_nut'], treenut: ['tree_nut'], treenuts: ['tree_nut'],
+  milk: ['dairy'], lactose: ['dairy'], wheat: ['gluten'], soya: ['soy'], soybean: ['soy'], soybeans: ['soy'], eggs: ['egg'],
+  prawn: ['shellfish'], prawns: ['shellfish'], shrimp: ['shellfish'], shrimps: ['shellfish'], crab: ['shellfish'], crabs: ['shellfish'], lobster: ['shellfish'], shell_fish: ['shellfish'], crustacean: ['shellfish'], crustaceans: ['shellfish'],
 };
+// In a list of allergies these foods can only mean dairy. In a chat sentence they may be a dish someone wants, so they are not in ALIASES.
+const DAIRY_FOODS = ['paneer', 'cheese', 'curd', 'dahi', 'ghee', 'butter', 'cream', 'yogurt', 'yoghurt', 'malai'];
 
 /** Unknown allergens are an error: ignoring one silently would be unsafe, since dishes are not labelled for it. */
 export function parseAllergens(input: string[]): Allergen[] {
   const out = new Set<Allergen>();
   for (const raw of input) {
     const key = raw.trim().toLowerCase().replace(/[\s-]+/g, '_');
-    const found = (ALLERGENS as readonly string[]).includes(key) ? [key as Allergen] : Object.hasOwn(ALIASES, key) ? ALIASES[key] : undefined;
+    const found = (ALLERGENS as readonly string[]).includes(key) ? [key as Allergen] : Object.hasOwn(ALIASES, key) ? ALIASES[key] : DAIRY_FOODS.includes(key) ? ['dairy' as const] : undefined;
     if (!found) throw new AppError('unknown_allergen', `Dishes are not labelled for "${raw}". Known allergens: ${ALLERGENS.join(', ')}.`);
     found.forEach((a) => out.add(a));
   }

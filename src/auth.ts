@@ -2,7 +2,7 @@ import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'no
 import { promisify } from 'node:util';
 import { z } from 'zod';
 import type { Db } from './db.ts';
-import { AppError, CITIES, DIETS, parseAllergens, type Diet, type Limits } from './rules.ts';
+import { AppError, CITIES, DIETS, parseAllergens, travelMinutes, type Diet, type Limits } from './rules.ts';
 
 const kdf = promisify(scrypt) as (pw: string, salt: string, len: number) => Promise<Buffer>;
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
@@ -26,35 +26,50 @@ const diet = z.preprocess((v) => {
   return Object.hasOwn(DIET_WORDS, word) ? DIET_WORDS[word] : word;
 }, z.enum(DIETS));
 const allergens = z.array(z.string()).nullish().transform((list) => (list ?? []).filter((a) => !/^\s*(none|no|nil)?\s*$/i.test(a)));
-/** No budget, or 0, means none is set. Text that is not a number stays an error. */
-const budget = z.preprocess((v) => (Number(v ?? 0) === 0 ? null : Math.floor(Number(v))), z.number().positive().max(1_000_000).nullable());
+/** A number, or text that is a number. No budget, empty text, or 0, means none is set. Anything else, such as true or a list, is an error. */
+const budget = z.preprocess((v) => (typeof v === 'string' ? (v.trim() === '' ? null : Number(v)) : v), z.number().nonnegative().max(1_000_000).nullish())
+  .transform((n) => Math.floor(n ?? 0) || null);
 
 const CITY_WORDS: Record<string, string> = { bangalore: 'bengaluru', bombay: 'mumbai', madras: 'chennai', 'new delhi': 'delhi' };
 const city = z.string().transform((s, ctx) => {
   const word = s.split(',')[0].trim().toLowerCase();
-  const wanted = CITY_WORDS[word] ?? word;
+  const wanted = Object.hasOwn(CITY_WORDS, word) ? CITY_WORDS[word] : word;
   const hit = Object.keys(CITIES).find((c) => c.toLowerCase() === wanted);
   if (!hit) { ctx.addIssue({ code: 'custom', message: `Twiggy delivers in ${Object.keys(CITIES).join(', ')}` }); return z.NEVER; }
   return hit;
 });
-export const ProfileInput = z.object({
+export const Profile = z.object({
   diet, allergens, city, budget,
   address: z.string().trim().min(3).max(300).optional(),
   lat: z.number().min(-90).max(90).optional(),
   lng: z.number().min(-180).max(180).optional(),
 });
-export const SignupInput = ProfileInput.extend({ email: z.email().toLowerCase(), password: z.string().min(8).max(200) });
+/** Two things a caller may send that the data has no label for, turned into what the labels can check before anything is validated.
+ *  "vegan" becomes vegetarian with no dairy, as in chat. The key "allergies" is read as "allergens", so a misspelt key cannot drop an allergy. */
+function asLabelled(body: unknown) {
+  if (!body || typeof body !== 'object') return body;
+  const { allergies, ...rest } = body as Record<string, unknown>;
+  const list = rest.allergens ?? allergies;
+  const vegan = String(rest.diet).toLowerCase().replace(/[^a-z]/g, '') === 'vegan';
+  if (!vegan) return { ...rest, allergens: list };
+  return { ...rest, diet: 'veg', allergens: list == null || Array.isArray(list) ? [...(list ?? []), 'dairy'] : list };
+}
+export const ProfileInput = z.preprocess(asLabelled, Profile);
+export const SignupInput = z.preprocess(asLabelled, Profile.extend({ email: z.email().max(254).toLowerCase(), password: z.string().min(8).max(200) }));
 export const AssistantInput = z.object({
   name: z.string().trim().min(1).max(40),
   max_day: z.number().int().positive().max(100_000).nullish(),
   until: z.iso.datetime().nullish().refine((t) => !t || new Date(t) > new Date(), 'The end date must be in the future.'),
   restaurants: z.array(z.string().trim().toUpperCase().regex(/^R\d{3}$/)).min(1).max(20).nullish(),
 });
-export const LoginInput = z.object({ email: z.email().toLowerCase(), password: z.string().max(200) });
+export const LoginInput = z.object({ email: z.email().max(254).toLowerCase(), password: z.string().max(200) });
 
-/** Without coordinates, the address is taken to be the city centre. */
+/** Without coordinates, the address is taken to be the city centre. A point far outside the city would make every delivery time nonsense. */
 function profileValues(p: z.output<typeof ProfileInput>) {
+  if ((p.lat === undefined) !== (p.lng === undefined)) throw new AppError('bad_request', 'Send both lat and lng, or neither.');
   const [lat, lng] = p.lat !== undefined && p.lng !== undefined ? [p.lat, p.lng] : CITIES[p.city];
+  const [centreLat, centreLng] = CITIES[p.city];
+  if (travelMinutes({ lat: centreLat, lng: centreLng }, { lat, lng }) > 240) throw new AppError('bad_request', `These coordinates are not in ${p.city}.`);
   return [p.address ?? `City centre, ${p.city}`, p.city, lat, lng, p.diet, JSON.stringify(parseAllergens(p.allergens)), p.budget];
 }
 
