@@ -66,3 +66,19 @@ test('a full restaurant name means that restaurant only', async () => {
   assert.deepEqual(far.restaurants, []);
   assert.match(far.note, /Dosa Junction 7 is in Bengaluru/);
 });
+
+test('"veg" and "non-veg" in a search choose the kind of dish', async () => {
+  const { search } = await client();
+  for (const q of ['non-veg biryani', 'non veg biryani', 'nonveg biryani', 'Non-Vegetarian biryani', 'biryani with meat'])
+    finds(await search(q), 'Mumbai', (d) => named('biryani')(d) && d.veg_type === 'nonveg', q);
+  for (const q of ['veg biryani', 'vegetarian biryani', 'pure veg biryani'])
+    finds(await search(q), 'Mumbai', (d) => named('biryani')(d) && d.veg_type === 'veg', q);
+  finds(await search('non-veg'), 'Mumbai', (d) => d.veg_type === 'nonveg', 'the word alone');
+  finds(await search('veg biryani', { diet: 'nonveg' }), 'Mumbai', (d) => named('biryani')(d) && d.veg_type === 'veg', 'the stricter of the two');
+  finds(await search('biryani, no non-veg'), 'Mumbai', (d) => named('biryani')(d) && d.veg_type === 'veg', 'a refusal of meat');
+
+  const forVeg = await (await client({ diet: 'veg' })).search('non-veg biryani');
+  assert.deepEqual(forVeg.restaurants, [], 'the profile still decides');
+  assert.match(forVeg.note, /diet or allergens/);
+  assert.ok(forVeg.alternatives.length && forVeg.alternatives.every((a: any) => dishes.find((d) => d.id === a.dish_id)!.veg_type === 'veg'));
+});
