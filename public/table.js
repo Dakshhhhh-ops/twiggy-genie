@@ -1,7 +1,6 @@
-import { checkList, el, events, once, request } from './lib.js';
+import { STAGES, checkList, el, events, forPerson, once, request, rupees, tidyAmounts } from './lib.js';
 
 const $ = (id) => document.getElementById(id);
-const STAGES = { PLACED: 'Placed', ACCEPTED: 'Accepted', PREPARING: 'Being prepared', OUT_FOR_DELIVERY: 'Out for delivery', DELIVERED: 'Delivered', CANCELLED: 'Cancelled' };
 const code = location.hash.slice(1).toUpperCase(); // after the #, so it is never sent to a server in the address
 const token = localStorage.getItem('token');
 let key = localStorage.getItem(`table-${code}`);
@@ -30,19 +29,19 @@ function show(t) {
   const rows = (order?.items ?? plan?.picks ?? t.people.map((p) => ({ for: p.name, diner_id: p.id })));
   $('plan').replaceChildren(
     el('h1', { textContent: t.closed ? 'This table has ordered' : order ? `${order.restaurant_name} is on it` : plan ? plan.restaurant_name : t.problem ? 'Nothing works yet' : `A table for ${t.people.length + 1}` }),
-    el('p', { className: 'lead', textContent: order ? `${STAGES[order.status]}. ₹${order.total} in all.`
+    el('p', { className: 'lead', textContent: order ? `${STAGES[order.status]}. ${rupees(order.total)} in all.`
       : plan ? `Safe for all ${t.people.length} of you. ${plan.cuisine}, about ${plan.eta_minutes} minutes.`
       : t.problem ? t.problem.reason : 'Say what you eat, and Genie finds one restaurant that is safe for everyone.' }),
-    ...(t.problem?.for_you ? [el('p', { className: 'for-you', textContent: t.problem.for_you })] : []),
+    ...(t.problem?.for_you ? [el('p', { className: 'for-you', textContent: tidyAmounts(t.problem.for_you) })] : []),
     ...(t.problem?.waiting_for.length ? [el('p', { textContent: `Waiting for ${list(t.problem.waiting_for)} to decide.` })] : []),
     el('ul', { className: 'plates' }, ...rows.map((r) => el('li', {},
       el('b', { textContent: r.for }),
       el('span', { className: 'dish', textContent: r.name ?? (t.you ? '' : 'Joined') }),
-      el('span', { className: 'price', textContent: r.price ? `₹${r.price}` : '' }),
+      el('span', { className: 'price', textContent: r.price ? rupees(r.price) : '' }),
       ...(r.name && !order ? [el('small', { textContent: [r.wish === true ? 'What they asked for' : r.wish === false ? 'Closest safe dish' : '', r.allergens.length ? `Contains ${r.allergens.join(', ').replaceAll('_', ' ')}` : ''].filter(Boolean).join('. ') })] : []),
       ...(!order && r.diner_id && canRemove(t, r.diner_id) ? [el('button', { className: 'remove', textContent: r.diner_id === t.you?.id ? 'Leave' : 'Remove', ariaLabel: `Remove ${r.for}`, onclick: (e) => remove(e.target, r.diner_id) })] : [])))),
     ...(plan ? [
-      el('div', { className: 'total' }, el('span', { textContent: 'Total' }), el('span', { textContent: `₹${plan.total}` })),
+      el('div', { className: 'total' }, el('span', { textContent: 'Total' }), el('span', { textContent: rupees(plan.total) })),
       el('details', {}, el('summary', { textContent: `${plan.checked} restaurants checked, ${plan.works} ${plan.works === 1 ? 'works' : 'work'} for everyone` }), working(plan))] : []),
     ...(t.problem ? [el('details', {}, el('summary', { textContent: `${t.problem.checked} restaurants checked, none works` }), working(t.problem))] : []),
     ...(t.you_are_host && plan ? [hostButtons(t)] : !t.you_are_host && plan ? [el('p', { className: 'quiet', textContent: 'The host places the order when everyone is ready.' })] : []),
@@ -58,7 +57,7 @@ function hostButtons(t) {
   if (!asking) return el('div', { className: 'actions' }, el('button', { className: 'primary', textContent: `Review the order for ${people(t.people.length)}`, onclick: review }));
   return el('div', { className: 'ask' },
     el('p', { textContent: asking.text }), checkList(asking.checks),
-    el('div', { className: 'actions' }, el('button', { className: 'primary', textContent: `Yes, order for ₹${asking.total}`, onclick: place }), el('button', { textContent: 'Not yet', onclick: () => { asking = null; show(shown); } })));
+    el('div', { className: 'actions' }, el('button', { className: 'primary', textContent: `Yes, order for ${rupees(asking.total)}`, onclick: place }), el('button', { textContent: 'Not yet', onclick: () => { asking = null; show(shown); } })));
 }
 const attempt = (run) => async (e) => {
   e.target.disabled = true;
@@ -72,7 +71,7 @@ const review = attempt(async () => {
 const place = attempt(async () => {
   const r = await (await api('/api/orders', { method: 'POST', body: { confirmation_id: asking.id } })).json();
   if (r.status !== 'NEEDS_SECOND_CONFIRMATION') return show(await (await api(url)).json());
-  asking = { ...asking, id: r.confirmation_id, total: r.total, text: `Please check once more. ${r.reasons.join(' ')}` };
+  asking = { ...asking, id: r.confirmation_id, total: r.total, text: forPerson(`Please check once more. ${r.reasons.join(' ')}`) };
   show(shown);
 });
 const remove = (button, id) => once(button, async () => {

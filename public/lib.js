@@ -4,6 +4,31 @@ export function el(tag, props = {}, ...children) {
   node.append(...children);
   return node;
 }
+export const STAGES = { PLACED: 'Placed', ACCEPTED: 'Accepted', PREPARING: 'Being prepared', OUT_FOR_DELIVERY: 'Out for delivery', DELIVERED: 'Delivered', CANCELLED: 'Cancelled' };
+export const rupees = (n) => `₹${n.toLocaleString('en-IN')}`;
+/** Every amount in a text the way rupees() writes it: "₹4090" becomes "₹4,090". */
+export const tidyAmounts = (text) => text.replace(/₹\s?(\d+)(?!,?\d)/g, (_, n) => rupees(Number(n)));
+
+/** Server messages are also read by models. For a person, this takes out ids such as (D0621), status codes and tips for a model such as "Call preview_order". */
+export function forPerson(text) {
+  return tidyAmounts(text)
+    .replace('This confirmation id is unknown, used or expired.', 'This question is no longer open. Review the order again.')
+    .replace(/ ?\(?\b[DR]\d{3,4}\b\)?/g, '')
+    .replace(/\b[A-Z]+(?:_[A-Z]+)*\b/g, (word) => STAGES[word]?.toLowerCase() ?? word)
+    .replaceAll('tree_nut', 'tree nut')
+    .replace(/(^|[.;:])\s*[^.;:\n]*(?:\b[a-z]+_[a-z]+\b|suggest an alternative|ask the user|do not ask again|use mode)[^.;:\n]*\.?/gi, (_, end) => end && '.')
+    .replace(/\bthe user's\b/gi, 'your').replace(/\bthe user is\b/gi, 'you are').replace(/\bthe user (allow|let)s\b/gi, 'you $1').replace(/\bthe user\b/gi, 'you')
+    .replace(/(^|[.!?] )([a-z])/g, (_, start, letter) => start + letter.toUpperCase())
+    .trim();
+}
+/** Input the server refused comes as "✖ Too big: ... → at budget". This says it in a sentence, for the field of that name. */
+const FIELD_ERRORS = {
+  budget: 'The budget must be a whole number from ₹1 to ₹10,00,000.', address: 'The address needs 3 to 300 letters.',
+  email: 'Write a full email address, such as name@example.com.', password: 'The password needs at least 8 characters.',
+  name: 'The name needs 1 to 40 letters.', max_day: 'The most for a day must be a whole number from ₹1 to ₹1,00,000.', until: 'The last day must be in the future.',
+};
+const fieldsIn = (message = '') => [...message.matchAll(/→ at (\w+)/g)].map(([, field]) => field);
+
 /** One request. Every failure becomes an error with a sentence for a person, and the HTTP status when there was an answer. */
 export async function request(path, { method = 'GET', body, headers, signal } = {}) {
   const res = await fetch(path, {
@@ -13,8 +38,10 @@ export async function request(path, { method = 'GET', body, headers, signal } = 
     throw new Error('Twiggy could not be reached. Check your internet connection and try again.');
   });
   if (res.ok) return res;
-  const data = await res.json().catch(() => ({}));
-  throw Object.assign(new Error('Twiggy could not be reached. Please try again.'), data, { status: res.status });
+  const { message = 'Twiggy could not be reached. Please try again.', ...data } = await res.json().catch(() => ({}));
+  const fields = fieldsIn(message), known = fields.map((f) => FIELD_ERRORS[f]).filter(Boolean).join(' ');
+  const text = known || (message.startsWith('✖') ? 'Something in this form is not right. Please check it.' : forPerson(message) || 'That did not work. Please try again.');
+  throw Object.assign(new Error(text), data, { fields, status: res.status });
 }
 /** Runs `work` with its button switched off, so a double click cannot send the same request twice. */
 export async function once(button, work) {
@@ -37,4 +64,4 @@ export async function* events(res) {
 /** The checks the server ran for this exact cart, shown next to every yes. The text comes from server code, not the model.
  * On a small screen they start closed, so that the dish, the address and the allergens stay in view above the button. */
 export const checkList = (checks = []) => (checks.length ? el('details', { className: 'checks', open: !matchMedia('(max-width: 820px), (max-height: 500px)').matches },
-  el('summary', { textContent: 'Checked by Twiggy for this cart' }), el('ul', {}, ...checks.map((c) => el('li', { textContent: c })))) : '');
+  el('summary', { textContent: 'Checked by Twiggy for this cart' }), el('ul', {}, ...checks.map((c) => el('li', { textContent: tidyAmounts(c) })))) : '');

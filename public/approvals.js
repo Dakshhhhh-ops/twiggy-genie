@@ -1,14 +1,15 @@
 // Orders that an outside assistant asked for: the request card, and the dialog that connects assistants.
-import { once } from './lib.js';
+import { once, rupees, tidyAmounts } from './lib.js';
 
 const $ = (id) => document.getElementById(id);
 const day = (iso) => new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
 
-/** An assistant's limits in words. `names` turns restaurant ids into names when the page knows them. */
-function limitsText({ max_day, restaurants, expires_at }, names = new Map()) {
+/** An assistant's limits in words. `names` turns restaurant ids into names. An id itself is never shown. */
+function limitsText({ max_day, restaurants, expires_at }, names) {
+  const known = (restaurants ?? []).map((id) => names.get(id)).filter(Boolean);
   return [
-    max_day ? `up to ₹${max_day} a day` : 'no amount limit',
-    restaurants ? `only from ${restaurants.map((id) => names.get(id) ?? id).join(', ')}` : 'any restaurant',
+    max_day ? `up to ${rupees(max_day)} a day` : 'any amount',
+    restaurants ? `only from ${known.length === restaurants.length ? known.join(', ') : 'the restaurants you chose'}` : 'any restaurant',
     `until ${day(expires_at)}`,
   ].join(', ');
 }
@@ -29,10 +30,10 @@ export function setUpApprovals({ el, api, json, events, checkList, onOrder }) {
   function show(request, takeFocus = false) {
     clearInterval(clock);
     const again = request.step > 1, ends = Date.now() + request.seconds_left * 1000;
-    const heading = el('h2', { tabIndex: -1, textContent: again ? `Check once more: ₹${request.total}` : `${request.assistant} wants to order for ₹${request.total}` });
+    const heading = el('h2', { tabIndex: -1, textContent: again ? `Check once more: ${rupees(request.total)}` : `${request.assistant} wants to order for ${rupees(request.total)}` });
     const left = el('p', {}), problem = el('p', { className: 'bad' });
     problem.setAttribute('role', 'alert');
-    const approve = el('button', { className: 'primary', textContent: again ? `Yes, place the ₹${request.total} order` : `Approve ₹${request.total} order` });
+    const approve = el('button', { className: 'primary', textContent: again ? `Yes, place the ${rupees(request.total)} order` : `Approve ${rupees(request.total)} order` });
     const decline = el('button', { textContent: 'Decline' });
     const act = async (work) => {
       approve.disabled = decline.disabled = true;
@@ -62,10 +63,10 @@ export function setUpApprovals({ el, api, json, events, checkList, onOrder }) {
     };
     card.replaceChildren(
       heading,
-      el('p', { textContent: again ? request.will_ask_twice_because.join(' ') : 'Nothing is ordered until you approve it here.' }),
+      el('p', { textContent: again ? tidyAmounts(request.will_ask_twice_because.join(' ')) : 'Nothing is ordered until you approve it here.' }),
       ...request.items.map((i) => el('div', { className: 'line' },
-        el('b', { textContent: `${i.quantity} x ${i.name}` }), el('span', { className: 'price', textContent: `₹${i.line_total}` }))),
-      el('div', { className: 'total' }, el('span', { textContent: 'Total' }), el('span', { textContent: `₹${request.total}` })),
+        el('b', { textContent: `${i.quantity} x ${i.name}` }), el('span', { className: 'price', textContent: rupees(i.line_total) }))),
+      el('div', { className: 'total' }, el('span', { textContent: 'Total' }), el('span', { textContent: rupees(request.total) })),
       el('dl', {}, ...[
         ['Contains', request.allergens.join(', ').replaceAll('_', ' ') || 'none of the allergens we track'],
         ['From', `${request.restaurant_name}, about ${request.eta_minutes} minutes`],
@@ -76,10 +77,10 @@ export function setUpApprovals({ el, api, json, events, checkList, onOrder }) {
       checkList(request.checks), left, problem, el('div', { className: 'actions' }, decline, approve));
     tick();
     clock = setInterval(tick, 1000);
-    document.title = `Approve ₹${request.total}? ${title}`;
+    document.title = `Approve ${rupees(request.total)}? ${title}`;
     // The focus never jumps to Approve, so a key pressed while typing elsewhere cannot approve anything.
     if (takeFocus) heading.focus();
-    else say(`${request.assistant} wants to order for ₹${request.total}. Review it at the top of the page.`);
+    else say(`${request.assistant} wants to order for ${rupees(request.total)}. Review it at the top of the page.`);
     card.scrollIntoView({ block: 'start' });
   }
 
@@ -92,6 +93,7 @@ export function setUpApprovals({ el, api, json, events, checkList, onOrder }) {
       try {
         for await (const { waiting } of events(await api('/api/approvals/events', { signal: mine.signal }))) {
           const key = waiting && `${waiting.id} ${waiting.step}`;
+          if (waiting?.limits?.restaurants) await restaurants().catch(() => {}); // for their names; the card works without them
           if (waiting && key !== shown) show(waiting);
           // Closed elsewhere. A card that shows an error, or that this page already closed, stays as it is.
           if (!waiting && shown && card.querySelector('.primary')) clear('The request is closed.');
@@ -121,7 +123,11 @@ export function setUpApprovals({ el, api, json, events, checkList, onOrder }) {
     if (!assistants.length) stop();
     else if (!watching) watch();
   }
-  const refresh = async () => list(await json('/api/assistants'));
+  const refresh = async () => {
+    const all = await json('/api/assistants');
+    if (all.assistants.some((a) => a.restaurants)) await restaurants().catch(() => {});
+    list(all);
+  };
   async function attempt(work) {
     $('assistants-error').textContent = '';
     try { await work(); } catch (err) { $('assistants-error').textContent = err.message; }

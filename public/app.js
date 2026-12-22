@@ -1,10 +1,9 @@
 import { setUpApprovals } from './approvals.js';
 import { canListen, canSpeak, finishListening, hush, listen, listening, speak } from './voice.js';
-import { checkList, el, events, once, request } from './lib.js';
+import { STAGES, checkList, el, events, forPerson, once, request, rupees, tidyAmounts } from './lib.js';
 
 const $ = (id) => document.getElementById(id);
 const DIETS = { veg: 'Vegetarian', jain: 'Jain', eggetarian: 'Eggetarian', nonveg: 'Non-vegetarian' };
-const STAGES = { PLACED: 'Placed', ACCEPTED: 'Accepted', PREPARING: 'Being prepared', OUT_FOR_DELIVERY: 'Out for delivery', DELIVERED: 'Delivered' };
 
 let token = localStorage.getItem('token');
 let user = null;
@@ -152,14 +151,16 @@ async function showNow() {
 
 const approvals = setUpApprovals({ el, api, json, events, checkList, onOrder: async (order) => {
   track(order);
-  bubble('assistant', `Approved. Order placed with ${order.restaurant_name}: ₹${order.total}.`);
+  bubble('assistant', `Approved. Order placed with ${order.restaurant_name}: ${rupees(order.total)}.`);
   showCart(await json('/api/cart'));
 } });
 
 // Chat
 
+/** Genie's words with tidy amounts. A refused order comes with the server's reason, which was also written for a model. */
+const fromGenie = (text) => (text.startsWith('I could not place the order.') ? forPerson(text) : tidyAmounts(text));
 function bubble(role, text) {
-  const node = el('div', { className: `msg ${role}`, textContent: text });
+  const node = el('div', { className: `msg ${role}`, textContent: role === 'user' ? text : fromGenie(text) });
   $('log').append(node);
   $('log').scrollTop = $('log').scrollHeight; // on a phone the whole page scrolls instead, and order updates do not move it
   return node;
@@ -222,15 +223,15 @@ async function send(text, confirm_total) {
     const res = await api('/api/chat', { method: 'POST', body: { message: text, confirm_total } });
     arrived = true;
     for await (const e of events(res)) {
-      if (e.type === 'text') { reply ??= bubble('assistant', ''); reply.textContent += e.delta; }
+      if (e.type === 'text') { reply ??= bubble('assistant', ''); reply.textContent = tidyAmounts(reply.textContent + e.delta); }
       if (e.type === 'tool') {
         reply?.remove(); reply = null; // Text before a tool call was only a working note.
         steps.append(el('li', {}, el('code', { textContent: `${e.name}(${JSON.stringify(e.args)})` })));
         label.textContent = `Using ${e.name.replaceAll('_', ' ')}`;
       }
-      if (e.type === 'tool_result') steps.lastChild.append(el('div', { textContent: e.summary, className: e.ok ? '' : 'bad' }));
-      if (e.type === 'message') { reply ??= bubble('assistant', ''); reply.textContent = e.text; }
-      if (e.type === 'error') { reply?.remove(); reply = bubble('error', e.message); finished = true; }
+      if (e.type === 'tool_result') steps.lastChild.append(el('div', { textContent: e.ok ? tidyAmounts(e.summary) : forPerson(e.summary), className: e.ok ? '' : 'bad' }));
+      if (e.type === 'message') { reply ??= bubble('assistant', ''); reply.textContent = fromGenie(e.text); }
+      if (e.type === 'error') { reply?.remove(); reply = bubble('error', forPerson(e.message)); finished = true; }
       if (e.type === 'preview') preview = e;
       if (e.type === 'order') track(e.order);
       if (e.type === 'table') tableCode = e.code;
@@ -254,7 +255,7 @@ async function send(text, confirm_total) {
   else trace.remove();
   if (preview) {
     $('log').append(el('div', { className: 'confirm' }, checkList(preview.checks), el('div', { className: 'actions' },
-      el('button', { className: 'primary', textContent: `Yes, order for ₹${preview.total}`, onclick: () => send('yes', preview.total) }),
+      el('button', { className: 'primary', textContent: `Yes, order for ${rupees(preview.total)}`, onclick: () => send('yes', preview.total) }),
       el('button', { textContent: 'Not yet', onclick: () => send('not yet') }))));
   }
   if (tableCode) $('log').append(el('a', { className: 'open-table', href: `table.html#${tableCode}`, textContent: 'Open the table and share it' }));
@@ -344,12 +345,12 @@ function showCart(cart) {
     el('h2', { textContent: cart.restaurant_name }),
     el('p', { textContent: `Arrives in about ${cart.eta_minutes} minutes` }),
     ...cart.items.map((i) => el('div', { className: 'line' },
-      el('b', { textContent: i.name }), el('span', { className: 'price', textContent: `₹${i.line_total}` }),
+      el('b', { textContent: i.name }), el('span', { className: 'price', textContent: rupees(i.line_total) }),
       el('div', { className: 'qty' },
         el('button', { textContent: '−', ariaLabel: `One less ${i.name}`, onclick: (e) => change(e.target, i, i.quantity - 1) }),
         el('span', { textContent: i.quantity }),
         el('button', { textContent: '+', ariaLabel: `One more ${i.name}`, onclick: (e) => change(e.target, i, i.quantity + 1) })))),
-    el('div', { className: 'total' }, el('span', { textContent: 'Total' }), el('span', { textContent: `₹${cart.total}` })),
+    el('div', { className: 'total' }, el('span', { textContent: 'Total' }), el('span', { textContent: rupees(cart.total) })),
     el('button', { className: 'primary', textContent: 'Review order', onclick: () => send('Show me the order preview') }));
 }
 
@@ -371,10 +372,10 @@ async function track(order) {
   }
 }
 function showOrder(o) {
-  const keys = Object.keys(STAGES), at = keys.indexOf(o.status);
+  const keys = Object.keys(STAGES).filter((k) => k !== 'CANCELLED'), at = keys.indexOf(o.status);
   $('tracker').replaceChildren(
     el('h2', { textContent: o.status === 'CANCELLED' ? 'Order cancelled' : `Order from ${o.restaurant_name}` }),
-    el('p', { textContent: `₹${o.total}, to ${o.address}` }),
+    el('p', { textContent: `${rupees(o.total)}, to ${o.address}` }),
     ...(at < 0 ? [] : [el('ol', {}, ...keys.map((k, i) => el('li', { textContent: STAGES[k], className: i < at ? 'done' : i === at ? 'done now' : '' })))]),
     ...(at === 0 || at === 1 ? [el('button', {
       textContent: 'Cancel order',
