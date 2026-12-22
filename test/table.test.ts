@@ -146,6 +146,7 @@ test('Genie opens a table and orders for it only after a yes', async () => {
 });
 
 test('with an open table the group tools stay, and the person reads names where the model wrote seats', async () => {
+  await db.query('DELETE FROM hits'); // every test here comes from one address, so the join limit fills up
   const token = await host();
   const { url, keys } = await table(token, [guest('Asha'), guest('$& Ben', { budget: 20 })]);
   const say = async (message: string, ...replies: Partial<Reply>[]) => {
