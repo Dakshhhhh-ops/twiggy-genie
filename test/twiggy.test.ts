@@ -396,7 +396,8 @@ test('profiles from other scripts are understood, and unclear ones refused', asy
   assert.deepEqual((await profile({ allergens: null })).allergens, []);
   assert.equal((await profile({ budget: '500' })).budget, 500);
   assert.equal((await profile({ city: 'Bombay' })).city, 'Mumbai');
-  for (const p of [{ diet: 'keto' }, { diet: 'vegan' }, { allergens: ['sesame'] }, { city: 'Paris' }, { budget: 'lots' }, { budget: 1e12 }]) assert.equal(await profile(p), 400, JSON.stringify(p));
+  assert.deepEqual((await profile({ diet: 'vegan' })).allergens, ['dairy'], 'vegan is vegetarian with no dairy, as in chat');
+  for (const p of [{ diet: 'keto' }, { allergens: ['sesame'] }, { city: 'Paris' }, { budget: 'lots' }, { budget: 1e12 }]) assert.equal(await profile(p), 400, JSON.stringify(p));
 });
 
 test('a plain HTTP client can use /mcp, and database errors stay private', async () => {
