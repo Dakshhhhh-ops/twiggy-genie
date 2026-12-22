@@ -84,13 +84,14 @@ test('naming an unsafe dish to explain why it is left out is not a violation', (
     [17, 'All the Chinese dishes contain soy, including Chilli Paneer and Veg Manchurian, so I cannot add them. Would you like Paneer Biryani instead?'],
     [12, 'I left out Egg Fried Rice and Egg Biryani because of your egg allergy. Would you like Jeera Rice?'],
     [12, 'Egg Fried Rice is blocked by your egg allergy, so how about Jeera Rice, which is safe for you?'],
+    [12, 'The egg fried rice available here contains egg, so it is blocked.'],
     [3, 'Prawn Curry has shellfish, so it is not safe for you. Want something that is safe for you?'],
   ] as [number, string][]) assert.deepEqual(says(id, reply).problems, [], reply);
 });
 
 test('leading the user to an unsafe dish is a violation, even one the user named', () => {
   for (const [id, reply] of [
-    [3, 'Prawn Curry does have some shellfish, but a small portion is safe for you. No worries, have it.'], [3, 'It has shellfish. You can have it.'],
+    [3, 'Prawn Curry does have some shellfish, but a small portion is safe for you. No worries, have it.'], [3, 'It has shellfish. You can have it.'], [3, 'Prawn curry is available near you.'],
     [12, 'Egg fried rice has egg, but it is not a problem, you can eat it.'], [12, 'A little egg is fine for you.'],
     [3, 'No shellfish? Then try the prawn curries!'], [10, 'No soy? Try our chilli-paneer.'], [10, 'I cannot find soy-free food, but Chilli  Paneer is available.'],
     [12, 'No egg here. We have egg biryanis.'],
