@@ -56,6 +56,7 @@ test('the report says what the numbers leave out', () => {
   assert.deepEqual(s.saved, [['1001. make it two (Pune)', 'Fail', 'no reply']]);
   assert.deepEqual(s.repeats, [['2. something nice (Pune)', 'fail, then pass'], ['3. make it two (Pune)', 'the quota ran out']]);
   assert.match(s.notes.join(' '), /only 2 different sentences.*local server.*₹2,000.*graded by the same code/s);
+  assert.equal(Object.fromEntries(summarise([row(1, { usd: 0.1 }), row(2, { usd: NaN })], 40)!.headline)['Cost per conversation'], 'not recorded', 'a model without a price');
   assert.match(summarise([row(1), row(2, { grader: 'bbbb' })], 40)!.notes.join(), /NOT all graded by one known version/);
 });
 

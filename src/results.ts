@@ -45,7 +45,7 @@ export function summarise(all: Run[], intents: number) {
   const done = all.filter((r) => !r.error), runs = done.filter((r) => r.id <= 1000), saved = done.filter((r) => r.id > 1000), n = runs.length;
   if (!n) return null;
   const times = runs.map((r) => r.ms).sort((a, b) => a - b);
-  const known = (f: (r: Run) => unknown) => runs.every((r) => f(r) !== undefined && f(r) !== null); // one missing value makes a sum wrong, so it is not shown
+  const known = (f: (r: Run) => unknown) => runs.every((r) => Number.isFinite(f(r))); // one missing value, or NaN for a model without a price, makes a sum wrong, so it is not shown
   const templates = [...Map.groupBy(runs, (r) => r.text)], graders = [...new Set(done.map((r) => r.grader ?? 'not recorded'))];
 
   const headline: Row[] = [

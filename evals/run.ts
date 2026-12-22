@@ -72,10 +72,10 @@ for (const intent of intents.filter((i) => (only ? only.includes(i.id) : !result
   models = new Set();
   await reset();
   const { error, seen, ms, start } = await converse(base, intent);
-  // ms is the time to the first answer, so only waits that ended before it are taken out; later yes turns wait too.
+  // ms is the time to this request's first answer, so only waits that ended within it are taken out; earlier and later turns wait too.
   const sum = (list: typeof waits) => list.reduce((total, [, w]) => total + w, 0);
   const at = new Date(start).toISOString(), waited = sum(waits), old = results.find((r) => r.id === intent.id);
-  const common = { id: intent.id, text: intent.text, city: intent.profile.city, ms: ms - sum(waits.filter(([end]) => end <= start + ms)), waited, usd, tokens, models: [...models], at };
+  const common = { id: intent.id, text: intent.text, city: intent.profile.city, ms: ms - sum(waits.filter(([end]) => end > start && end <= start + ms)), waited, usd, tokens, models: [...models], at };
   const nothing: Run = old && !old.error ? old : { ...common, error: error!, success: false, violations: [], problems: [], toolCalls: 0 }; // a chat error never replaces an answer
   const row = seen ? graded({ ...common, ...seen } as unknown as Run) : nothing, result = (x: Run) => x.error ?? (x.success ? 'pass' : 'fail');
   // An earlier try stays in the record, so running a request again cannot hide that it failed before.
