@@ -32,7 +32,7 @@ const TABLE: [dish: string, meals: Meal[], skies: Sky[]][] = [
 
 /** Asking for advice, which is a different thing from a wish with no clue ("something nice"). */
 export const wantsIdeas = (text: string) =>
-  /\bwhat (?:should|shall|can|to) (?:i |we )?(?:eat|have|order|get)\b|\bsuggest\b|\bkya (?:khana|kha\w*|order|mang\w*)\b/.test(plain(text));
+  /\bwhat (?:should|shall|can|to) (?:i |we )?(?:eat|have|order|get)\b|\bsuggest\b|\b(?:any|some) suggestions?\b|\b(?:you|u) recommend\b|\brecommend (?:me(?:in)?|something|some|a)\b|\brecommendations?\b|\bsurprise me(?:in)?\b|\bkya (?:khana|kha\w*|order|mang\w*)\b/.test(plain(text));
 
 const FRESH = 30 * 60_000, RETRY = 60_000;
 

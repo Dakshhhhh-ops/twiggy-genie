@@ -38,7 +38,7 @@ Safety:
 
 Style: one to three short plain sentences, no markdown, no ids. Say why you picked a dish. Write in the language of the user's latest message: English for English, Hinglish for Hinglish.`;
 
-const YES = /\b(?:yes|yeah|yep|yup|ok|okay|sure|confirm(?:ed)?|proceed|go ahead|go for it|do it|place (?:it|(?:the |my |this )?order)|order it|haan|theek hai|bilkul|chalega|kar do)\b/g;
+const YES = /\b(?:yes+(?: thanks| thank you)?|yeah|yep|yup|ok|okay|sure|confirm(?:ed)?|proceed|go ahead|go for it|do it|place (?:it|(?:the |my |this )?order)|order it|haan|theek hai|bilkul|chalega|kar do)\b/g;
 const POLITE = /\b(?:please|bhai|ji|yaar|genie|now|abhi|and|i|that's|it|the|my|this|order|right|correct|fine|good|great|perfect|looks|sounds|ha)\b/g;
 /** Consent is a yes with nothing left over but polite words. "Yes, two please", "haan ruko", "yes?" and any unknown word go to the model, which cannot order. */
 export function isYes(text: string) {
@@ -109,17 +109,21 @@ function needsTheTruth(text: string, statuses: string[]) {
 const CODE_SAYS_IT = /\?|₹|(?:\b|\d)rs\b|\breply\b|\bsay (?:yes|haan)\b|\bconfirm|\blet me know\b|^\s*note:|\bsafe\b|\bfree (?:of|from)\b|[- ]free\b|\b(?:has|have|contains?|with) (?:no|zero)\b|(?:\bnot|n't) (?:contain|have|include)\b|\bwithout\b|\ballergy\b|\ballergen/;
 const sentences = (text: string) => text.split(/(?<=[.!?।])\s+|\n+/).map((s) => s.trim()).filter(Boolean);
 
-/** Streams whole sentences only, and only those that `allowed` lets through, so the screen never shows something that the final message drops. */
+/** Streams whole sentences only, and only those that `allowed` lets through, so the screen never shows something that the final message drops.
+ * Returns true when text really reached the screen: until then, another model may still take over. An empty delta means that happened. */
 export function sentenceStream(emit: Emit, allowed: (sentence: string) => boolean) {
   let held = '';
-  return (delta: string) => {
+  return (delta: string): boolean => {
+    if (!delta) { held = ''; return false; } // half a sentence from the failed model must not join the next model's first one
     held += delta;
     const end = Math.max(-1, ...[...held.matchAll(/[.!?।](?=\s)|\n/g)].map((m) => m.index)); // the last sentence end so far
-    if (end < 0) return;
+    if (end < 0) return false;
     const done = held.slice(0, end + 1);
     held = held.slice(end + 1);
     const shown = sentences(done).filter(allowed);
-    if (shown.length) emit({ type: 'text', delta: `${shown.join(' ')} ` });
+    if (!shown.length) return false;
+    emit({ type: 'text', delta: `${shown.join(' ')} ` });
+    return true;
   };
 }
 
@@ -133,10 +137,10 @@ const seat = (n: number) => `Person ${n + 1}`;
 const seated = (items: any[]) => items.map((i, n) => (i.for ? { ...i, for: seat(n) } : i));
 
 /** Tool results as short lines: free models allow few tokens per minute. The home address stays here: no answer needs it. */
-function forModel(name: string, { address, ...data }: any): string {
+export function forModel(name: string, { address, ...data }: any): string {
   const dish = (d: any) =>
-    `${d.dish_id} ${d.name} ₹${d.price} ${d.veg_type}${d.jain_friendly ? ' jain' : ''} spice${d.spice_level} rated${d.rating} ${d.eta_minutes}min` +
-    (d.allergens.length ? ` has:${d.allergens}` : '') + (d.blocked_reason ? ' BLOCKED' : '');
+    `${d.dish_id} ${d.name} ₹${d.price} ${d.veg_type}${d.jain_friendly ? ' jain' : ''} spice${d.spice_level} rated${d.rating} ${d.eta_minutes === null ? 'no delivery' : `${d.eta_minutes}min`}` +
+    (d.allergens.length ? ` has:${d.allergens}` : '') + (d.over_budget ? ' OVER BUDGET' : '') + (d.blocked_reason ? ' BLOCKED' : '');
   if (name === 'search_restaurants')
     return data.note ? `Nothing found. ${data.note}${data.alternatives.map((d: any) => `\nAllowed instead: ${d.dish_id} ${d.name} ₹${d.price} at ${d.restaurant_name}`).join('')}` : [
       `${data.total_restaurants} restaurants match. ${data.dishes_hidden_by_diet_or_allergens} matching dishes hidden because of this user's diet or allergens.`,
@@ -338,7 +342,7 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm, ideas: ReturnType<
             if (!tools.some((t) => t.function.name === name)) throw new Error(`there is no tool ${name}`);
             if (args.replace_cart && !maySwitch) throw new Error('replace_cart is refused. Call again without it; if the cart is from another restaurant, ask the user first');
             const r = await call(name === 'cancel_order' ? 'track_order' : name, args); // a cancel is only looked up here, see askToCancel
-            content = r.ok ? forModel(name, r.data) : r.raw;
+            content = r.ok ? forModel(name, r.data) : r.raw.replace(/\s+/g, ' ').slice(0, 300); // a schema error can be a page long
             if (r.ok && name === 'cancel_order') { toCancel = r.data; content = 'The app is asking the user to confirm. Nothing is cancelled yet.'; }
             if (r.ok && name === 'track_order') statuses.push(r.data.status);
             if (r.ok && ['preview_order', 'preview_group_order'].includes(name)) preview = r.data;

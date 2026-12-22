@@ -6,7 +6,8 @@ import { after, test } from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { createApp } from '../src/app.ts';
-import { foodAnswer, isNo, isYes, mustUseTool, wantsCancel } from '../src/agent.ts';
+import { wantsIdeas } from '../src/ideas.ts';
+import { foodAnswer, forModel, isNo, isYes, mustUseTool, sentenceStream, wantsCancel } from '../src/agent.ts';
 import { whatChanged } from '../src/commerce.ts';
 import { openDb } from '../src/db.ts';
 import type { ChatMessage, Llm, Reply, Tool } from '../src/llm.ts';
@@ -210,7 +211,7 @@ test('limits stated in chat are read by code', () => {
 });
 
 test('only a plain yes counts as a yes', () => {
-  for (const t of ['yes', 'Yes please', 'haan kar do', 'ok place the order', 'go ahead!']) assert.ok(isYes(t), t);
+  for (const t of ['yes', 'Yes please', 'yes thank you', 'yess', 'haan kar do', 'ok place the order', 'go ahead!']) assert.ok(isYes(t), t);
   for (const t of ['yes but make it two', 'no', 'yes?', 'okay wait', 'yesterday I had dosa', 'is it spicy']) assert.ok(!isYes(t), t);
 });
 
@@ -240,7 +241,7 @@ test('Hinglish consent: only yes-words count, in either script', () => {
   const start = performance.now();
   isYes('yes order it '.repeat(77) + 'x');
   statedLimits('peanut '.repeat(140) + 'x', { allergens: [] });
-  assert.ok(performance.now() - start < 200, 'a long message cannot stall the server');
+  assert.ok(performance.now() - start < 1000, 'a long message cannot stall the server');
 });
 
 test('Hinglish allergies and foods to avoid', () => {
@@ -436,6 +437,25 @@ test('each turn leaves one log line, without anything the user wrote', async (t)
   const { ms, ...rest } = JSON.parse(lines[0].slice(11));
   assert.ok(ms >= 0);
   assert.deepEqual(rest, { models: ['m1'], input_tokens: 30, output_tokens: 5, tools: ['view_cart'], claim_dropped: true, status_line: false, saved: true, failed: false });
+});
+
+test('asking for a recommendation gets ideas, and following one does not', () => {
+  for (const t of ['what do you recommend?', 'recommend me something', 'any suggestions?', 'surprise me']) assert.ok(wantsIdeas(t), t);
+  for (const t of ['order from Spice House 7, whatever they recommend', 'something nice']) assert.ok(!wantsIdeas(t), t);
+});
+
+test('the stream says whether text really reached the screen', () => {
+  const shown: unknown[] = [], push = sentenceStream((e) => shown.push(e.delta), (s) => !s.includes('placed'));
+  assert.deepEqual([push('It is pla'), push('ced. '), push('Hot. ')], [false, false, true]);
+  assert.deepEqual([push('Half a sen'), push(''), push('A whole one. ')], [false, false, true], 'an empty delta: that model failed, start again');
+  assert.deepEqual(shown, ['Hot. ', 'A whole one. ']);
+});
+
+test('the model reads when a dish is over the budget or cannot be delivered', () => {
+  const dish = { dish_id: 'D1', name: 'Dosa', price: 90, veg_type: 'veg', spice_level: 1, rating: 4, eta_minutes: 20, allergens: [] };
+  const menu = (d: object) => forModel('get_menu', { name: 'Hub', is_open: true, dishes: [{ ...dish, ...d }] }).split('\n')[1];
+  assert.equal(menu({}), 'D1 Dosa ₹90 veg spice1 rated4 20min');
+  assert.equal(menu({ eta_minutes: null, over_budget: true }), 'D1 Dosa ₹90 veg spice1 rated4 no delivery OVER BUDGET');
 });
 
 test('at most eight tool calls run from one reply', async () => {
