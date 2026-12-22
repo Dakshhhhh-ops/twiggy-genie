@@ -57,6 +57,21 @@ const CLAIM = /\b(?:order|it|i|i've|i have)(?:'s| is| has| have)?(?: now| just)?
 const claims = (s: string) => CLAIM.test(s) && !/\b(?:once|if|when|after|until|before|not)\b/i.test(s);
 const sentences = (text: string) => text.split(/(?<=[.!?।])\s+|\n+/).filter(Boolean);
 
+/** Streams whole sentences only. One that claims an order or a cancel is held back unless a tool reported one,
+ * so the screen never shows a claim that the final message drops. */
+export function sentenceStream(emit: Emit, informed: () => boolean) {
+  let held = '';
+  return (delta: string) => {
+    held += delta;
+    const end = Math.max(-1, ...[...held.matchAll(/[.!?।](?=\s)|\n/g)].map((m) => m.index)); // the last sentence end so far
+    if (end < 0) return;
+    const done = held.slice(0, end + 1);
+    held = held.slice(end + 1);
+    const shown = sentences(done).filter((s) => informed() || !claims(s));
+    if (shown.length) emit({ type: 'text', delta: `${shown.join(' ')} ` });
+  };
+}
+
 /** Group tools are offered only when the message is about a group, so ordinary orders keep a short prompt. */
 export const aboutGroup = (text: string) => /\b(?:group|friends?|everyone|everybody|table|party|dost|doston|sab(?:ke)?|flatmates?|colleagues?)\b/i.test(text);
 const GROUP_TOOLS = ['start_group_order', 'group_plan', 'preview_group_order'];
@@ -166,7 +181,7 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm, ideas: ReturnType<
       let informed = false; // a tool reported on a real order in this turn, so the model may talk about it
       let changed = false; // the cart was changed in this turn and has something in it
       for (let step = 0; step < MAX_STEPS; step++) {
-        const reply = await llm([...system, ...chat.messages], tools, (delta) => emit({ type: 'text', delta }), { mustUseTool: step === 0 && mustSearch(text) });
+        const reply = await llm([...system, ...chat.messages], tools, sentenceStream(emit, () => informed), { mustUseTool: step === 0 && mustSearch(text) });
         if (!reply.tool_calls?.length) {
           if (changed && !preview) preview = await previewed(); // A changed cart always ends in a preview.
           const said = sentences(reply.content), invented = !informed && said.some(claims);

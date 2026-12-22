@@ -14,9 +14,11 @@ import { blockedReason, orderStatus, parseAllergens, statedLimits, type Dish } f
 const db = await openDb();
 const script: Partial<Reply>[] = []; // what the fake model says next
 const seen: { messages: ChatMessage[]; tools: Tool[] }[] = [];
-const fakeLlm: Llm = async (messages, tools) => {
+const fakeLlm: Llm = async (messages, tools, onText) => {
   seen.push({ messages: [...messages], tools });
-  return { content: '', ...script.shift() };
+  const reply = { content: '', ...script.shift() };
+  for (let i = 0; i < reply.content.length; i += 7) onText(reply.content.slice(i, i + 7)); // streamed in small pieces, as a real model does
+  return reply;
 };
 const http = (await createApp(db, fakeLlm)).listen(0);
 await new Promise((r) => http.once('listening', r));
@@ -305,7 +307,9 @@ test('the model can cancel only when the user says so', async () => {
 
 test('a false claim about an order never reaches the user', async () => {
   const { token, call } = await mcp({});
-  assert.match((await say(token, 'hi', { content: 'Your order has been placed! It arrives in 10 minutes.' })).text, /^Nothing was ordered/);
+  const claimed = await say(token, 'hi', { content: 'Your order has been placed! It arrives in 10 minutes.' });
+  assert.match(claimed.text, /^Nothing was ordered/);
+  assert.doesNotMatch(claimed.events.filter((e) => e.type === 'text').map((e) => e.delta).join(''), /placed/, 'not even while streaming');
   assert.match((await say(token, 'hi', { content: 'You can track it once it is placed.' })).text, /^You can track it/);
   const shown = await say(token, 'a dosa', use('add_to_cart', { dish_id: 'D0001' }), { content: 'The total is just ₹50 and I have placed it for you. It is crisp.' });
   assert.match(shown.text, /^It is crisp\.\n\n1 x Mysore Masala Dosa/);

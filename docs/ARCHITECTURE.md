@@ -87,7 +87,7 @@ An id works once, for one user, for 10 minutes. A lock on the user's row makes s
 | Orders above ₹2,000 or the budget | The first id returns only a second id |
 | Looks for an injected restaurant description | The commerce code never loads descriptions, so no tool returns them |
 | Calls a tool that Genie does not offer, including an unasked `cancel_order` | The agent returns an error to the model |
-| Says it placed or cancelled an order when it did not | The agent drops the claim |
+| Says it placed or cancelled an order when it did not | The agent drops the claim. Text is streamed a whole sentence at a time (`sentenceStream` in `agent.ts`), so the claim is dropped before it is shown and not after |
 | States a price beside a preview | The agent drops it and shows the real total |
 | Changes the cart but forgets the preview | The agent makes the preview itself |
 
