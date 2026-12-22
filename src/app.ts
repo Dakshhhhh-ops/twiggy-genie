@@ -83,6 +83,7 @@ export async function createApp(db: Db, llm: Llm = createLlm(), world: World = {
   app.post('/api/login', async (req, res) => {
     const { email, password } = LoginInput.parse(req.body);
     await limit(`login:${req.ip}:${email}`, 10, 10);
+    await limit(`login:${email}`, 50, 10); // also per account, whatever address the tries come from
     res.json({ token: await login(db, email, password) });
   });
   const profile = async (req: Request) => { const { token, ...rest } = await me(req); return rest; };
@@ -163,6 +164,9 @@ export async function createApp(db: Db, llm: Llm = createLlm(), world: World = {
     const user = await me(req);
     const { message } = z.object({ message: z.string().trim().min(1).max(1000) }).parse(req.body);
     await limit(`chat:${user.id}`, 40, 10);
+    // Test tokens are free to make, so model use is also capped per address and for the whole site, to protect the free quota.
+    await limit(`chat-ip:${req.ip}`, 200, 60);
+    await limit('chat-all', 2000, 24 * 60);
     const send = stream(res);
     try { await genie.turn(user, message, send); } catch (e) {
       if (!(e instanceof AppError)) console.error(e);

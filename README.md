@@ -82,7 +82,7 @@ and checks again when you tap Approve. Each request shows a short cart code; the
 - After a preview, only a short plain "yes" in the very next message orders, and code handles that yes. "Yes, but make it two" goes back to the model.
 - Limits said in chat ("no peanuts", "I'm vegetarian", "under 300") are read by code and added to the profile for that chat. Diet and allergies can only get stricter; a budget said in chat replaces the usual one.
 - It asks one question when the request has no usable clue, and otherwise picks a dish and shows a preview.
-- Free models have small quotas, so Genie moves to the next model when one is used up.
+- Free models have small quotas, so Genie moves to the next model when one is used up. Chat is limited per account (40 in 10 minutes), per address (200 an hour) and overall (2,000 a day), so free test tokens cannot use up the quota for everyone. Limits by address use the address Vercel reports; a forged `X-Forwarded-For` header did not get past the login limit on the live server.
 
 ## Order with friends
 

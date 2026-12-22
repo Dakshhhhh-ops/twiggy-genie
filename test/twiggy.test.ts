@@ -424,6 +424,19 @@ test('too many logins are slowed down', async () => {
   assert.deepEqual([tries[0], tries[10]], [401, 429]);
 });
 
+test('free test tokens cannot spend the model quota without end, and an account has its own login limit', async () => {
+  const full = (key: string, n: number) => db.query(`INSERT INTO hits VALUES ($1, $2, now() + interval '1 hour') ON CONFLICT (key) DO UPDATE SET n=$2, resets_at=excluded.resets_at`, [key, n]);
+  const { token } = await (await post('/api/eval/token', { diet: 'veg', allergens: [], city: 'Bengaluru' })).json() as any;
+  await full('chat-all', 2000);
+  const res = await post('/api/chat', { message: 'hi' }, token);
+  assert.deepEqual([res.status, (await res.json() as any).error], [429, 'slow_down'], 'a fresh token does not get around the site-wide cap');
+  await db.query(`DELETE FROM hits WHERE key='chat-all'`);
+
+  await post('/api/signup', { email: 'locked@example.com', password: 'long enough', diet: 'veg', allergens: [], city: 'Pune' });
+  await full('login:locked@example.com', 50); // 50 wrong tries spread over many addresses
+  assert.equal((await post('/api/login', { email: 'locked@example.com', password: 'long enough' })).status, 429);
+});
+
 // Orders from an outside assistant wait for the user's approval on the page.
 
 const send = (method: string, path: string, token: string, body?: unknown) => fetch(base + path, {

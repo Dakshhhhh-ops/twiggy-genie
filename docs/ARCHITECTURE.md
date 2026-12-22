@@ -176,7 +176,7 @@ A greedy choice, giving each person their best affordable dish in turn, is simpl
 
 **Model fallback.** Three Groq models are tried in order when one fails, runs out of quota or does not answer in 20 seconds. If all fail and a quota refills within 20 seconds, the code waits and tries once more. If text has already reached the screen, it stops with an error instead of starting a second answer.
 
-**Serverless.** The app is set up for Vercel, where any instance may serve any request. So carts, chats, confirmations and rate limits live in Postgres, and `/mcp` keeps no session. Live tracking streams for about 50 seconds, then the page reconnects. The function runs in Singapore (`sin1`), the region of the Neon database, because one order makes several database round trips and each one crosses that distance.
+**Serverless.** The app is set up for Vercel, where any instance may serve any request. So carts, chats, confirmations and rate limits live in Postgres, and `/mcp` keeps no session. Live tracking streams for about 50 seconds, then the page reconnects. The function runs in Singapore (`sin1`), the region of the Neon database, because one order makes several database round trips and each one crosses that distance. Rate limits by address use `req.ip` with one trusted proxy; on Vercel that is the address Vercel saw, and a forged `X-Forwarded-For` did not get past the login limit on the live server. Chat has three limits (account, address, and 2,000 a day overall) because every chat message spends a shared free model quota.
 
 ## Ideas by time and weather
 
