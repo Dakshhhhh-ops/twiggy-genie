@@ -7,7 +7,7 @@ import { wantsIdeas, type createIdeas } from './ideas.ts';
 import type { ChatMessage, Llm } from './llm.ts';
 import { buildMcpServer } from './mcp.ts';
 import { plain } from './hinglish.ts';
-import { foodsNamed, statedLimits, unclearFoods, type Allergen, type Limits } from './rules.ts';
+import { foodsNamed, statedLimits, stricter, unclearFoods, type Allergen, type Limits } from './rules.ts';
 
 export type Emit = (event: { type: string; [k: string]: unknown }) => void;
 /** The question code asked last. Only the very next message can answer it, and code reads that answer. */
@@ -166,7 +166,7 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm, ideas: ReturnType<
       }
     }
     chat.limits = limits;
-    const user: User = { ...account, limits };
+    const user: User = { ...account, limits: { ...limits, diet: stricter(account.diet, limits.diet) } };
     const unclear = unclearFoods(text, [...user.allergens, ...limits.allergens, ...(limits.wanted ?? [])]);
 
     // Genie is an ordinary MCP client of the same server that other assistants use.

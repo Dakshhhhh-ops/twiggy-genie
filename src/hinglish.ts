@@ -14,7 +14,7 @@ const HINGLISH: [word: string, spellings: string][] = [
   ['andar', 'andr|bhitar|अंदर|अन्दर|भीतर'], ['kam', 'कम'], ['tak', 'तक'], ['zyada', 'jyada|zada|ज्यादा'], ['mein', 'me|में'],
   ['rs', 'rupees?|rupa[iy]?y?[ae]|रुपये|रुपए|रुपया|रु'], ['minute', 'मिनट'], ['budget', 'बजट'],
   ['vegetarian', 'sha+kaha+ri|शाकाहारी|वेजिटेरियन'], ['nonveg', 'non[ -]?veg(?:etarian)?|ma+nsaha+ri|ma+ns|maas|meat|मांसाहारी|मांस|नॉनवेज|नॉन वेज|मीट'],
-  ['veg', 'वेज'], ['jain', 'जैन'],
+  ['sirf', 'सिर्फ'], ['veg', 'वेज'], ['jain', 'जैन'],
   ['allergy', 'allerg(?:ic|ies)|all?[ea]r[gj](?:y|i|ic)|intoleran(?:t|ce)|एलर्जी|एलर्जिक|अलर्जी'], ['problem', 'dikkat|pareshani|दिक्कत|परेशानी|प्रॉब्लम'],
   ['peanut', 'm(?:oo|u)[nm]?g?[ -]?(?:ph|f)al+(?:i|ee|y|iya+n?|iyon)|singdana|penuts?|मू[ं]?गफली|मुंगफली|मूंगफलियां|मूंगफलियों|पीनट|पीनट्स'],
   ['egg', 'and[ae]y?|an?ndon|अंडा|अंडे|अंडों|अण्डा|अण्डे|अण्डों|एग'], ['egg free', 'eggless|एगलेस'],

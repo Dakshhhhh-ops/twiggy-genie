@@ -127,7 +127,37 @@ const REJECTS = /\b(?:nahi|mat|never|\w+n't|dont|cant|wont|cannot|(?:do|did|can|
 
 const HINDI_BUDGET = /(?<![\d:.,])(\d[\d,]{2,}|\d+(?=\s*rs)|(?<=₹\s*)\d+)\s*(?:rs\.?\s*)?(?:ke (?:andar|under|neeche|niche)|se (?:kam|neeche|niche|zyada (?:nahi|mat|na))|tak|max(?:imum)?|or less|ka budget|(?<=rs\.? )mein)(?!\w)/;
 const BUDGET = /(?<!\b(?:ke|not) )\b(?:under|below|within|less than|cheaper than|(?:not|no) more than|at most|up ?to|max(?:imum)?|budget(?: is| of| hai)?(?: around| about)?)\s*(?:₹|rs\.?|inr)?\s*(\d[\d,]+)(?![\d,]|\s*(?:min|km|star|hour|ghant|k?cal|g\b|gram|dish|item|plate|piece|people|person))/;
-const VEG = /\b(?:i am|i'm|im|we are|we're)\s+(?:(?:an?|all|both|pure|strict|strictly|totally)\s+)*veg(?:etarians?)?\b|\b(?:eat|want|need|have) only (?:pure )?veg(?:etarian)?\b|\bveg(?:etarian)? (?:food )?only\b|(?<!\b(?:not|don't|dont) )\bonly (?:eat|want|have|take) (?:pure )?veg(?:etarian)?\b|\bonly (?:pure )?veg(?:etarian)? (?:food )?for (?:me(?:in)?|us)\b|^(?:only |pure )?veg(?:etarian)?(?: food)?(?: please)?[.!]?$|\b(?:no|without|avoid|(?:don't|dont|do not|can't|cant|cannot|never) (?:eat|have|want)) (?:any )?nonveg\b|(?<!\bnot (?:an? )?)\bvegan\b|\bveg(?:etarian)? hoon\b|\bhum(?: log| sab)? (?:pure |shuddh )?veg(?:etarian)? hai\b|\bveg(?:etarian)? (?:hi )?khata\b(?! ho\b)|\bnonveg (?:bilkul |bhi )?nahi (?:khata|chahiye|chalega)\b/;
+/** Ways to say "I am vegetarian", in English or Hinglish. "Only veg biryani" names a dish, so it is not here. */
+const VEG = [
+  `\\b(?:i am|i'm|im|we are|we're)\\s+(?:(?:an?|all|both|pure|strict|strictly|totally)\\s+)*veg(?:etarians?)?\\b`,
+  `\\b(?:eat|want|need|have) only (?:pure )?veg(?:etarian)?\\b`,
+  `(?<!\\b(?:not|don't|dont) )\\bonly (?:eat|want|have|take) (?:pure )?veg(?:etarian)?\\b`,
+  `\\bveg(?:etarian)? (?:food )?only\\b`,
+  `\\bonly (?:pure )?veg(?:etarian)? (?:food )?for (?:me(?:in)?|us)\\b`,
+  `\\b(?:strictly|sirf) (?:pure )?veg(?:etarian)?(?=\\s*(?:$|[.,!;]|please|food|khana|hai|for))`, // sirf veg please
+  `(?<!\\bnot (?:on )?(?:an? )?)\\bveg(?:etarian)? diet\\b`, // I follow a vegetarian diet
+  `^(?:only |pure )?veg(?:etarian)?(?: food)?(?: please)?[.!]?$`, // the whole message is "veg please"
+  `\\b(?:no|without|avoid|(?:don't|dont|do not|can't|cant|cannot|never) (?:eat|have|want)) (?:any )?nonveg\\b`,
+  `(?<!\\bnot (?:an? )?)\\bvegan\\b`,
+  `\\bveg(?:etarian)? hoon\\b`,
+  `\\bhum(?: log| sab)? (?:pure |shuddh )?veg(?:etarian)? hai\\b`,
+  `\\bveg(?:etarian)? (?:hi )?khata\\b(?! ho\\b)`,
+  `\\bnonveg (?:bilkul |bhi )?nahi(?: (?:khata|chahiye|chalega)\\b|(?=\\s*(?:$|[.,!;])))`, // aaj mangalwar hai, nonveg nahi
+].map((p) => new RegExp(p));
+/** Eggs yes, meat no. Looked for before VEG, because "I eat eggs but no meat" also says "no meat". */
+const EGGETARIAN = [
+  `(?<!\\bnot (?:an? )?)\\begg[ei]tarian\\b`,
+  `\\beat eggs?,? but (?:no|not|never|(?:don't|dont|do not) eat) (?:any )?nonveg\\b`,
+  `\\begg (?:to |bhi )?khata (?:hoon )?(?:\\w+ |, ?)?nonveg nahi\\b`, // anda khata hoon par nonveg nahi
+].map((p) => new RegExp(p));
+const says = (patterns: RegExp[], t: string) => patterns.some((p) => p.test(t));
+/** The diet a message states, already through plain(). */
+const dietIn = (t: string): Diet | undefined =>
+  /(?<!\bnot (?:a )?)\bjain\b(?! nahi)/.test(t) ? 'jain' : says(EGGETARIAN, t) ? 'eggetarian' : says(VEG, t) ? 'veg' : undefined;
+
+const STRICTNESS: Diet[] = ['jain', 'veg', 'eggetarian', 'nonveg']; // strictest first
+/** The stricter of two diets, so nothing said in a chat can loosen one that is already set. */
+export const stricter = (a?: Diet, b?: Diet) => STRICTNESS.find((d) => d === a || d === b);
 
 /** Limits a user states in chat, in English or Hinglish. They add to the profile and can never loosen its diet or allergens. */
 export interface Limits {
@@ -151,12 +181,11 @@ export function statedLimits(text: string, before: Limits): Limits {
     if (about) (named.length || denied ? named : sentences[i - 1]?.named ?? []).forEach((a) => found.add(a));
   });
   if (/(?<!\bnot (?:an? )?)\bvegan\b/.test(t)) found.add('dairy');
-  const diet = /(?<!\bnot (?:a )?)\bjain\b(?! nahi)/.test(t) ? 'jain' : VEG.test(t) ? 'veg' : undefined;
   const sums = t.replace(/(\d+(?:\.\d+)?)\s?k\b/g, (_, n) => `${Math.round(n * 1000)}`); // under 1.5k
   const money = HINDI_BUDGET.exec(sums) ?? BUDGET.exec(sums);
   return {
     ...before, allergens: [...found],
-    diet: before.diet === 'jain' ? 'jain' : diet ?? before.diet,
+    diet: stricter(before.diet, dietIn(t)),
     budget: money ? Number(money[1].replaceAll(',', '')) : before.budget,
   };
 }
@@ -169,6 +198,7 @@ export const foodsNamed = (text: string) => marked(mark(plain(text)));
  * so when such a food is not in `settled` (a limit we already have, or an earlier answer), the agent asks instead of guessing.
  */
 export function unclearFoods(text: string, settled: string[]): Allergen[] {
-  const parts = mark(plain(text)).split(/[.!?;,]+|\bbut\b/).map((part) => (REJECTS.test(part) ? part : part.replace(WANTED, ' ').replace(WISH, ' ')));
-  return marked(parts.join('.')).filter((a) => !settled.includes(a));
+  const t = plain(text), ok = dietIn(t) === 'eggetarian' ? [...settled, 'egg'] : settled; // "I eat eggs but no meat" is clear about eggs
+  const parts = mark(t).split(/[.!?;,]+|\bbut\b/).map((part) => (REJECTS.test(part) ? part : part.replace(WANTED, ' ').replace(WISH, ' ')));
+  return marked(parts.join('.')).filter((a) => !ok.includes(a));
 }

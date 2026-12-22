@@ -409,6 +409,24 @@ test('diets and budgets in everyday words', () => {
     assert.equal(said(t).budget, want, t);
 });
 
+test('eggetarian said in chat is a diet, and no diet loosens a stricter one', async () => {
+  const diet = (t: string, before?: 'jain' | 'veg' | 'eggetarian') => statedLimits(t, { allergens: [], diet: before }).diet;
+  for (const t of ['I am eggetarian', "I'm an eggitarian", 'I eat eggs but no meat', 'anda khata hoon par nonveg nahi']) {
+    assert.equal(diet(t), 'eggetarian', t);
+    assert.equal(diet(t, 'veg'), 'veg', 'not loosened');
+    assert.equal(unclear(t), '', t);
+  }
+  for (const t of ['strictly veg', 'sirf veg', 'सिर्फ वेज', 'I follow a vegetarian diet', 'aaj mangalwar hai, nonveg nahi']) assert.equal(diet(t, 'eggetarian'), 'veg', t);
+  for (const t of ['sirf veg biryani', 'I am not eggetarian', 'I am not on a vegetarian diet', 'nonveg nahi hai kya']) assert.equal(diet(t), undefined, t);
+  assert.equal(diet('I am eggetarian', 'jain'), 'jain');
+
+  const { token } = await mcp({}), roll = pick((d) => d.name.startsWith('Chicken Kathi Roll'));
+  assert.deepEqual((await say(token, 'I am eggetarian, get me a roll', use('add_to_cart', { dish_id: roll.id }), { content: 'It has chicken.' })).cart.items, []);
+  const jain = await mcp({ diet: 'jain' });
+  await say(jain.token, 'I am eggetarian', { content: 'Okay.' });
+  assert.match(seen.at(-1)!.messages[1].content, /diet jain/, 'the model is told the diet that is enforced');
+});
+
 test('Hinglish budgets and diets', () => {
   const said = (t: string) => statedLimits(t, { allergens: [] });
   for (const [t, want] of [
