@@ -68,6 +68,7 @@ async function readStream(res: Response, onText: (d: string) => void): Promise<R
     if (event.error) throw new Error(event.error.message);
     const u = event.usage ?? event.x_groq?.usage;
     if (u) Object.assign(usage, { input: u.prompt_tokens, output: u.completion_tokens });
+    if (event.choices?.[0]?.finish_reason === 'length') throw new Error('the answer was cut off');
     const delta = event.choices?.[0]?.delta;
     if (delta?.content) { content += delta.content; onText(delta.content); }
     for (const t of delta?.tool_calls ?? []) {

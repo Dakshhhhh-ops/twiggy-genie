@@ -86,3 +86,9 @@ test('a data line is read with or without a space after the colon', async () => 
   script = [stream(text('Hello').replace('data: ', 'data:'), ': a comment\n\n', 'data:[DONE]\n\n')];
   assert.equal((await run()).content, 'Hello');
 });
+
+test('an answer that was cut off for length is not used, and the next model answers', async () => {
+  script = [stream(tool(0, 'add_to_cart', '{"dish_id":"D0'), event({}, 'length'), DONE), stream(text('All good.'), event({}, 'stop'), DONE)];
+  const reply = await run();
+  assert.deepEqual([reply.content, reply.tool_calls, reply.model], ['All good.', undefined, 'second']);
+});
