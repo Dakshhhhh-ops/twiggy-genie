@@ -13,7 +13,13 @@ export interface SearchInput {
 export const REASK_ABOVE = 2000;
 const CONFIRMATION_MINUTES = 10;
 /** Words people put in a search that are never part of a dish name. */
-const FILLER = new Set('a an the some any for with free food dish dishes meal lunch dinner breakfast snack light something pure jain vegan eggless spicy mild less more than'.split(' '));
+export const FILLER = new Set(`a an the some any all only just also and or but for with free in at from of on to by near now today tonight
+  i im am is are it its that which me my we us our they have has can could would like want need get give bring show find order recommend recommended whatever
+  food dish dishes meal meals lunch dinner breakfast snack snacks light something anything item items option options cuisine restaurant restaurants place open
+  good nice great tasty delicious best top popular cheap cheaper cheapest please pure jain vegan eggless spicy mild less more than
+  one two three four five six seven eight nine ten dozen couple few plate plates piece pieces portion portions serving servings people person persons office home family friends team party
+  arrive arrives arriving deliver delivered delivery time min mins minute minutes
+  mujhe mein hum hai ho hoon ka ke ki ko se aur ya bhi wala kuch koi khana chahiye accha acha achha sasta saste sasti do ek teen kar liye bhai ji haan abhi`.split(/\s+/));
 const BUDGET_WORDS = /^(?:\d+k?|under|below|within|less|than|more|upto|up|to|at|most|max|maximum|budget|rs|cheaper)$/;
 const CANCELLABLE = ['PLACED', 'ACCEPTED'];
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i; // checked before Postgres sees it, so a bad id is a clear error
@@ -24,7 +30,7 @@ const VEG_WORD = /^veg(?:gie|etarian)?s?$/;
 const WORD = '[\\p{L}\\p{M}\\p{N}_]+', LISTED = `${WORD}(?:,? (?:and|or|nor|aur|ya) ${WORD})*`;
 /** What the user refuses: "no paneer", "without chicken or egg", "allergic to fish", then "chicken-free", "paneer ke bina", "fish allergy". */
 const REFUSED = new RegExp(`(?<![\\p{L}\\p{M}\\p{N}_])(?:` +
-  `(?:no|not|non|without|bina|avoid|except|allergy to|free (?:of|from))[ -](?:(?:any|the|a|an|too|much|more|very|extra|added|want|like|eat|with) )*(${LISTED})|` +
+  `(?:no|not|non|(?:do|ca)n'?t|without|bina|avoid|except|allergy to|free (?:of|from))[ -](?:(?:any|the|a|an|too|much|more|very|extra|added|want|like|eat|with) )*(${LISTED})|` +
   `(${LISTED})(?:[ -]free(?! (?:of|from|delivery))|(?: (?:se|ki|ka|ke|mujhe))*[ -]allergy(?! to)| ke bina| nahi)(?![\\p{L}\\p{M}]))`, 'gu');
 /** "biryanis" and "curries" become the start of "biryani" and "curry". */
 const singular = (w: string) => (w.length > 3 ? w.replace(/(?:ie)?s$/, '') : w);
@@ -32,6 +38,7 @@ const singular = (w: string) => (w.length > 3 ? w.replace(/(?:ie)?s$/, '') : w);
 /** Everything a search says in words. Limits and refusals are taken out first, so a refused dish can never become a wanted one. */
 function readQuery(text: string) {
   const said = statedLimits(text, { allergens: [] });
+  const minutes = /\b(\d+) ?(?:min|mins|minutes?)\b/.exec(text); // "in 30 minutes" is a time, not a number of dishes
   const mild = /\bmild\b|\b(?:no|not|less|non|without)[ -](?:(?:too|very|so) )?(?:spicy|spice)\b/g;
   const without: string[] = [];
   const rest = text.replace(mild, ' mild ').replace(/\btree[ -]nuts?\b/g, 'tree_nut').replace(REFUSED, (phrase, after, before) => {
@@ -43,7 +50,7 @@ function readQuery(text: string) {
   // "veg" and "non-veg" say which dishes to show and are never part of a name, so "veg biryani" also finds Paneer Biryani. Both together say nothing.
   const veg = kept.some((w) => VEG_WORD.test(w)) || without.includes('nonveg'), meat = kept.includes('nonveg') || without.some((w) => VEG_WORD.test(w));
   const isAllergen = (w: string) => namesAllergen(w, [...ALLERGENS]);
-  const isName = (w: string) => !FILLER.has(w) && !/^\d+$/.test(w) && !VEG_WORD.test(w) && w !== 'nonveg' && !(said.budget && BUDGET_WORDS.test(w)) && !namesAllergen(w, said.allergens);
+  const isName = (w: string) => !FILLER.has(w) && !/^\d+$/.test(w) && !VEG_WORD.test(w) && w !== 'nonveg' && !((said.budget || minutes) && BUDGET_WORDS.test(w)) && !namesAllergen(w, said.allergens);
   return {
     words: kept.filter(isName).map(singular),
     without: without.filter((w) => isName(w) && !isAllergen(w)).map(singular),
@@ -51,7 +58,8 @@ function readQuery(text: string) {
     allergic: /\ballergy\b/.test(text),
     diets: [said.diet, veg && !meat ? 'veg' as const : undefined],
     onlyMeat: meat && !veg,
-    max_price: said.budget,
+    max_price: said.budget, max_eta_minutes: minutes ? Number(minutes[1]) : undefined,
+    sort: /\b(?:cheap(?:er|est)?|sast[aei])\b/.test(rest) ? 'price' as const : undefined,
     min_spice: /\bspicy\b/.test(rest) ? 3 : undefined, max_spice: /\bmild\b/.test(rest) ? 2 : undefined,
   };
 }
@@ -86,9 +94,10 @@ export async function createCommerce(db: Db) {
   function search(user: User, input: SearchInput) {
     // "jain food, gluten free" as a query means a diet and an allergen, not words in a dish name.
     // Models also send a diet or a dish as the cuisine, so a cuisine nobody has is read as search words.
-    const cuisine = (input.cuisine ?? '').toLowerCase();
-    const isCuisine = restaurants.values().some((r) => r.cuisine.toLowerCase().includes(cuisine));
-    const asked = plain(`${input.query ?? ''} ${isCuisine ? '' : cuisine}`); // plain() writes every spelling of non-veg as "nonveg"
+    const kind = wordsOf(plain(input.cuisine ?? '')).filter((w) => !FILLER.has(w)).map(singular); // "Chinese food" is "chinese"
+    const serves = (r: Restaurant) => kind.every((w) => wordsOf(r.cuisine).map(singular).includes(w)); // whole words, so "Indian" is South and North Indian
+    const isCuisine = kind.length > 0 && restaurants.values().some(serves);
+    const asked = plain(`${input.query ?? ''} ${isCuisine ? '' : input.cuisine ?? ''}`).replace(new RegExp(`\\b${user.city.toLowerCase()}\\b`, 'g'), ' '); // every search is in this city anyway // plain() writes every spelling of non-veg as "nonveg"
     // Every restaurant name ends in a number. The full name, as whole words, means that one place; any other number is how many to order.
     const place = restaurants.values().find((r) => ` ${wordsOf(asked).join(' ')} `.includes(` ${r.name.toLowerCase()} `));
     const said = readQuery(place ? asked.replace(new RegExp(`\\b${wordsOf(place.name).join('\\W+')}\\b`), ' ') : asked);
@@ -96,6 +105,7 @@ export async function createCommerce(db: Db) {
     const f = {
       ...input, exclude_allergens: [...(input.exclude_allergens ?? []), ...said.allergens],
       min_spice: input.min_spice ?? said.min_spice, max_spice: input.max_spice ?? said.max_spice,
+      max_eta_minutes: input.max_eta_minutes ?? said.max_eta_minutes, sort: input.sort ?? said.sort,
       max_price: Math.min(input.max_price ?? Infinity, said.max_price ?? Infinity),
     };
     // Names and allergens are all we know about a dish. A refusal they cannot answer finds nothing, because ignoring it would look like a promise.
@@ -111,7 +121,7 @@ export async function createCommerce(db: Db) {
     const best = (a: { price: number; rating: number }, b: typeof a) => (f.sort === 'price' && a.price - b.price) || b.rating - a.rating;
     for (const r of restaurants.values()) {
       if (unchecked.length || r.city !== user.city || (place && r !== place)) continue;
-      const fits = r.rating >= (f.min_rating ?? 0) && (!isCuisine || r.cuisine.toLowerCase().includes(cuisine));
+      const fits = r.rating >= (f.min_rating ?? 0) && (!isCuisine || serves(r));
       const travel = travelMinutes(r, user);
       const matches = [];
       for (const d of menus.get(r.id) ?? []) {
@@ -145,6 +155,7 @@ export async function createCommerce(db: Db) {
     function whyEmpty() {
       if (unchecked.length) return `Dish names and labels cannot show whether a dish has "${unchecked.join('", "')}". Tell the user this cannot be checked, then search again without it. Labelled allergens: ${ALLERGENS.join(', ')}.`;
       if (place && place.city !== user.city) return `${place.name} is in ${place.city} and does not deliver in ${user.city}.`;
+      if (isCuisine && !restaurants.values().some((r) => r.city === user.city && r.is_open && serves(r))) return `There is no open ${input.cuisine} restaurant in ${user.city}.`;
       const unknown = words.filter((w) => !dishes.values().some((d) => searchText(d).includes(w)));
       if (unknown.length) return `No dish or restaurant has "${unknown.join('", "')}" in its name. If that describes a mood or a meal, search again without it.`;
       const reasons = [
@@ -153,7 +164,9 @@ export async function createCommerce(db: Db) {
         unwanted && `${unwanted} match by name but are what "no", "without" or "non-veg" in the search rules out`,
         closed && `${closed} are at closed restaurants`,
       ].filter(Boolean);
-      return reasons.length ? `${reasons.join('; ')}.` : `No restaurant in ${user.city} has this at any price.`;
+      if (reasons.length) return `${reasons.join('; ')}.`;
+      if (!dishes.values().some((d) => words.every((w) => searchText(d).includes(w)))) return `No dish has "${words.join('" and "')}" together in its name. Search for one of them at a time.`;
+      return `No restaurant in ${user.city} has this at any price.`;
     }
   }
 

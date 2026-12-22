@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { after, test } from 'node:test';
 import { createApp } from '../src/app.ts';
-import type { Restaurant } from '../src/commerce.ts';
+import { FILLER, type Restaurant } from '../src/commerce.ts';
 import { openDb } from '../src/db.ts';
 import type { Dish } from '../src/rules.ts';
 
@@ -58,7 +58,7 @@ test('a full restaurant name means that restaurant only', async () => {
   assert.ok(places.some((r) => r.name === 'Dosa Junction 97' && r.city === seven.city && r.is_open), 'the pair this test is about');
   assert.deepEqual(ids(await search('Dosa Junction 7')), [seven.id]);
   const sold = dishes.find((d) => d.restaurant_id === seven.id)!.name.replace(/ \(.*/, '');
-  const two = await search(`2 ${sold}, Dosa Junction 7`);
+  const two = await search(`2 ${sold} from Dosa Junction 7`);
   assert.deepEqual(ids(two), [seven.id]);
   assert.ok(listed(two).every(named(sold.toLowerCase())));
   assert.deepEqual(ids(await search('dosa junction')), places.filter((r) => r.city === 'Bengaluru' && r.is_open && r.name.startsWith('Dosa Junction')).map((r) => r.id).sort());
@@ -102,4 +102,36 @@ test('a refusal that names and labels cannot answer finds nothing and says so', 
     assert.deepEqual(r.restaurants, [], q);
     assert.match(r.note, new RegExp(`"${word}".*cannot be checked`), q);
   }
+});
+
+test('ordinary words around a dish do not hide it', async () => {
+  for (const { name } of [...dishes, ...places]) for (const w of name.toLowerCase().split(/[^a-z0-9]+/)) assert.ok(!FILLER.has(w), `"${w}" is part of the name ${name}`);
+  const { search } = await client();
+  for (const q of ['please get me some good chicken biryani', 'chicken biryani for two', 'best chicken biryani in Mumbai', 'mujhe chicken biryani chahiye', 'I want to order 3 plates of chicken biryani'])
+    finds(await search(q), 'Mumbai', named('chicken', 'biryani'), q);
+  const cheap = listed(await search('cheapest biryani'));
+  const least = Math.min(...dishes.filter((d) => sellers('Mumbai', (x) => x.id === d.id).length && named('biryani')(d)).map((d) => d.price));
+  assert.equal(cheap[0].price, least);
+  const soon = listed(await search('biryani in 40 minutes')) as (Dish & { eta_minutes: number })[];
+  assert.ok(soon.length && soon.every((d) => d.eta_minutes <= 40));
+});
+
+test('an empty search gives the true reason', async () => {
+  const { search, call } = await client();
+  assert.ok(sellers('Mumbai', named('paneer')).length && sellers('Mumbai', named('chicken')).length, 'each is sold on its own');
+  const either = await search('paneer or chicken');
+  assert.deepEqual(either.restaurants, []);
+  assert.match(either.note, /No dish has "paneer" and "chicken" together/);
+  assert.match((await search('paneer pizza')).note, /has "pizza" in its name/);
+  assert.ok(!places.some((r) => r.city === 'Mumbai' && r.cuisine === 'North Indian'));
+  assert.equal((await call('search_restaurants', { cuisine: 'North Indian' })).note, 'There is no open North Indian restaurant in Mumbai.');
+});
+
+test('a cuisine is matched by whole words', async () => {
+  const { call } = await client();
+  const byCuisine = async (cuisine: string) => ids(await call('search_restaurants', { cuisine, limit: 20 }));
+  const open = (f: (cuisine: string) => boolean) => places.filter((r) => r.city === 'Mumbai' && r.is_open && f(r.cuisine)).map((r) => r.id).sort();
+  assert.deepEqual(await byCuisine('indian'), open((c) => c.endsWith('Indian')));
+  assert.deepEqual(await byCuisine('Chinese food'), open((c) => c === 'Chinese'));
+  assert.deepEqual(await byCuisine('in'), open(() => true), '"in" is not part of "Chinese"');
 });
