@@ -4,7 +4,7 @@ import { AppError } from './rules.ts';
 export interface ToolCall { id: string; type: 'function'; function: { name: string; arguments: string } }
 export type ChatMessage =
   | { role: 'system' | 'user'; content: string }
-  | { role: 'assistant'; content: string; tool_calls?: ToolCall[]; shown?: string } // shown: what the person read, when the model must read something else
+  | { role: 'assistant'; content: string; tool_calls?: ToolCall[] }
   | { role: 'tool'; tool_call_id: string; content: string };
 export interface Tool { type: 'function'; function: { name: string; description: string; parameters: unknown } }
 export interface Reply { content: string; tool_calls?: ToolCall[]; model?: string; usage?: { input: number; output: number } }

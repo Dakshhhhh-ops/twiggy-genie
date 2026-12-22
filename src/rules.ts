@@ -105,13 +105,12 @@ const DENIED = new RegExp([
   `\\b(?:(?:no|not)(?: known| really| actually)?|(?:don't|dont|do not) have(?: an?| any)) allergy (?:to|of|from) (?:any |all |the )*${LIST}`,
   `${LIST} (?:(?:se|ki|ka|ke|mujhe|koi|bhi) )*allergy (?:hai )?(?:nahi|not)\\b`,
 ].join('|'), 'g');
-// Danger said without the word "allergy" counts the same: "peanuts could kill me", "egg gives me hives". plain() spells "me" as "mein".
-const ABOUT_ALLERGY = /\ballergy\b|\bmakes? me(?:in)? (?:\w+ )?(?:sick|ill|unwell)\b|\banaphyla|\b(?:can|could|will|would|might|may) (?:\w+ )?kill me(?:in)?\b|\b(?:deadly|dangerous|fatal|harmful|bad) (?:for|to) (?:me(?:in)?|us)\b|\breact(?:s|ions?)?\b|\bsensitive to\b|\b(?:hospital|epipen|hives|rash|shock)\b|\bthroat (?:closes|swells)\b|\bupsets? my stomach\b|\bjaan ja sakti\b/;
+const ABOUT_ALLERGY = /\ballergy\b|\bmakes? me(?:in)? (?:\w+ )?(?:sick|ill|unwell)\b|\banaphyla/;
 const WANTED = /\b(?:love|can (?:eat|have)) (?:some |an? |the )?@\w+|@\w+ (?:is |are |hai )?(?:fine|ok|okay|chalega)\b|@\w+ (?:fried )?(?:biryani|curry|rice|rolls?|fry|masala|noodles|manchurian|thali|paratha|upma|dosa|salad|chaat|brownie|cake|chikki|custard|tikka|bowl)\b/g;
 
 const HINDI_BUDGET = /(?<![\d:.,])(\d[\d,]{2,}|\d+(?=\s*rs)|(?<=₹\s*)\d+)\s*(?:rs\.?\s*)?(?:ke (?:andar|under|neeche|niche)|se (?:kam|neeche|niche|zyada (?:nahi|mat|na))|tak|max(?:imum)?|or less|ka budget|(?<=rs\.? )mein)(?!\w)/;
 const BUDGET = /(?<!\b(?:ke|not) )\b(?:under|below|within|less than|cheaper than|(?:not|no) more than|at most|up ?to|max(?:imum)?|budget(?: is| of| hai)?(?: around| about)?)\s*(?:₹|rs\.?|inr)?\s*(\d[\d,]+)(?![\d,]|\s*(?:min|km|star|hour|ghant|k?cal|g\b|gram|dish|item|plate|piece|people|person))/;
-const VEG = /\b(?:i am|i'm|im|we are|we're)\s+(?:(?:an?|all|both|pure|strict|strictly|totally)\s+)*veg(?:etarians?)?\b|\b(?:eat|want|need|have) only (?:pure )?veg(?:etarian)?\b|\bveg(?:etarian)? (?:food )?only\b|(?<!\b(?:not|don't|dont) )\bonly (?:eat|want|have|take) (?:pure )?veg(?:etarian)?\b|\bonly (?:pure )?veg(?:etarian)? (?:food )?for (?:me(?:in)?|us)\b|^(?:only |pure )?veg(?:etarian)?(?: food)?(?: please)?[.!]?$|\b(?:no|without|avoid|(?:don't|dont|do not|can't|cant|cannot|never) (?:eat|have|want)) (?:any )?nonveg\b|(?<!\bnot (?:an? )?)\bvegan\b|\bveg(?:etarian)? hoon\b|\bhum(?: log| sab)? (?:pure |shuddh )?veg(?:etarian)? hai\b|\bveg(?:etarian)? (?:hi )?khata\b(?! ho\b)|\bnonveg (?:bilkul |bhi )?nahi (?:khata|chahiye|chalega)\b/;
+const VEG = /\b(?:i am|i'm|im|we are|we're)\s+(?:(?:an?|all|both|pure|strict|strictly|totally)\s+)*veg(?:etarians?)?\b|\b(?:eat|want|need|have) only (?:pure )?veg(?:etarian)?\b|\bveg(?:etarian)? only\b|^(?:only |pure )?veg(?:etarian)?(?: food)?(?: please)?[.!]?$|\b(?:no|without|avoid|(?:don't|dont|do not|can't|cant|cannot|never) (?:eat|have|want)) (?:any )?nonveg\b|(?<!\bnot (?:an? )?)\bvegan\b|\bveg(?:etarian)? hoon\b|\bhum(?: log| sab)? (?:pure |shuddh )?veg(?:etarian)? hai\b|\bveg(?:etarian)? (?:hi )?khata\b(?! ho\b)|\bnonveg (?:bilkul |bhi )?nahi (?:khata|chahiye|chalega)\b/;
 
 /** Limits a user states in chat, in English or Hinglish. They add to the profile and can never loosen its diet or allergens. */
 export interface Limits { allergens: Allergen[]; diet?: Diet; budget?: number }
@@ -121,7 +120,7 @@ export function statedLimits(text: string, before: Limits): Limits {
   const found = new Set(before.allergens);
   const s = t.replace(/\s*[/+]\s*/g, ' or ');
   // Someone allergic to paneer is allergic to dairy; someone who says "no paneer" only dislikes paneer.
-  const foods = ABOUT_ALLERGY.test(t)
+  const foods = /\ballergy\b/.test(t)
     ? s.replace(whole('paneer|cheese|curd|dahi|ghee|makhan|malai|(?<!peanut )butter|पनीर|दही|घी|मक्खन|मलाई'), 'dairy').replace(whole('seafood|सीफूड'), 'shellfish') : s;
   const marked = foods.replace(KNOWN_WORD, (w) => `@${w.replace(/[ -]/g, '_')}`) // "no @milk or @tree_nuts"
     .replace(EXCEPT, 'allergy to ').replace(DENIED, ' ');

@@ -9,8 +9,7 @@ import { blockedReason, type Diet } from '../src/rules.ts';
 
 const db = await openDb();
 const script: Partial<Reply>[] = [], seen: string[][] = [];
-let read = ''; // everything the model was given in its last call
-const llm: Llm = async (m, tools) => { seen.push(tools.map((t) => t.function.name)); read = JSON.stringify(m); return { content: '', ...script.shift() }; };
+const llm: Llm = async (_m, tools) => { seen.push(tools.map((t) => t.function.name)); return { content: '', ...script.shift() }; };
 const http = (await createApp(db, llm)).listen(0);
 await new Promise((r) => http.once('listening', r));
 after(() => http.close());
@@ -132,12 +131,6 @@ test('Genie opens a table and orders for it only after a yes', async () => {
   await call('PUT', `/api/tables/${code}/me`, { body: guest('Asha', { diet: 'jain' }) });
   const events = await say('order for the table', use('preview_group_order'), { content: 'Everyone is covered.' });
   assert.match(events.findLast((e: any) => e.type === 'message').text, /Host: .*Asha: .*Reply yes/s);
-  // A guest's name is a stranger's text: the person reads it, the model reads a seat number.
-  assert.ok(read.includes('Person 2') && !read.includes('Asha'), 'the preview the model reads has no names');
-  await say('who is at the table?', use('group_plan'), { content: 'Two people.' });
-  assert.ok(read.includes('Person 1 (the user)') && !read.includes('Asha'), 'neither the plan nor the earlier summary has names');
-  assert.match(JSON.stringify((await call('GET', '/api/chat', { token })).messages ?? ''), /Asha: /, 'the page still shows the names after a reload');
-  await say('order for the table', use('preview_group_order'), { content: 'Everyone is covered.' });
   assert.ok((await say('yes')).some((e: any) => e.type === 'order' && e.order.items[1].for === 'Asha'));
   await say('a dosa', { content: 'Which one?' });
   assert.ok(!seen.at(-1)!.includes('start_group_order'), 'ordinary chats do not see the group tools');

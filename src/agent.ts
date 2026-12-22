@@ -77,10 +77,6 @@ export const aboutGroup = (text: string) => /\b(?:group|friends?|everyone|everyb
 const GROUP_TOOLS = ['start_group_order', 'group_plan', 'preview_group_order'];
 const GROUP_PROMPT = 'Group orders: when several people should each choose, call start_group_order and tell the user to share the link shown below. Never ask for the friends\' diets yourself. For questions about the table call group_plan; when the user wants to order for the table call preview_group_order. Never guess anyone\'s diet, allergy or budget.';
 
-/** Guests type their own names, and a name is text from a stranger, like a restaurant description. The model reads seat numbers; the person reads the names. */
-const seat = (n: number) => `Person ${n + 1}`;
-const seated = (items: any[]) => items.map((i, n) => (i.for ? { ...i, for: seat(n) } : i));
-
 /** Tool results as short lines: free models allow few tokens per minute. */
 function forModel(name: string, data: any): string {
   const dish = (d: any) =>
@@ -93,16 +89,12 @@ function forModel(name: string, data: any): string {
         `${r.restaurant_id} ${r.name} (${r.cuisine}, rated ${r.rating})\n${r.dishes.slice(0, 4).map((d: any) => `  ${dish(d)}`).join('\n')}`),
     ].join('\n');
   if (name === 'get_menu') return `${data.name} ${data.is_open ? 'open' : 'CLOSED'}\n${data.dishes.map(dish).join('\n')}`;
-  if (name === 'group_plan') return JSON.stringify({
-    people: data.people.map((p: any, n: number) => seat(n) + (p.host ? ' (the user)' : '')),
-    plan: data.plan && { ...data.plan, picks: seated(data.plan.picks) },
-    problem: data.problem && { ...data.problem, waiting_for: data.problem.waiting_for.map((w: string) => seat(data.people.findIndex((p: any) => p.name === w))) },
-  });
+  if (name === 'group_plan') return JSON.stringify({ people: data.people.map((p: any) => p.name), plan: data.plan, problem: data.problem });
   if (name === 'preview_order' || name === 'preview_group_order') {
     const { confirmation_id, expires_at, checks, ...rest } = data; // the checks are for the person, and tokens are scarce
-    return JSON.stringify({ ...rest, items: seated(rest.items) });
+    return JSON.stringify(rest);
   }
-  return JSON.stringify(Array.isArray(data.items) ? { ...data, items: seated(data.items) } : data); // a tracked group order has names too
+  return JSON.stringify(data);
 }
 
 export function createAgent(db: Db, shop: Commerce, llm: Llm, ideas: ReturnType<typeof createIdeas>) {
@@ -127,7 +119,7 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm, ideas: ReturnType<
   /** What the browser may see of the saved chat. */
   const history = async (userId: string) => (await load(userId)).messages
     .filter((m) => (m.role === 'user' || m.role === 'assistant') && m.content)
-    .map((m) => ({ role: m.role, content: (m.role === 'assistant' && m.shown) || m.content }));
+    .map((m) => ({ role: m.role, content: m.content }));
   const messages = async (userId: string) => (await load(userId)).messages;
   const reset = (userId: string) => db.query('DELETE FROM chats WHERE user_id=$1', [userId]);
 
@@ -149,8 +141,8 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm, ideas: ReturnType<
       emit({ type: 'tool_result', name, ok: !r.isError, summary: r.isError ? readError(raw) : summary(name, r.structuredContent) });
       return { ok: !r.isError, data: r.structuredContent, raw };
     };
-    const say = (content: string, model = content) => {
-      chat.messages.push({ role: 'assistant', content: model, ...(model !== content && { shown: content }) });
+    const say = (content: string) => {
+      chat.messages.push({ role: 'assistant', content });
       emit({ type: 'message', text: content });
     };
 
@@ -170,8 +162,7 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm, ideas: ReturnType<
     /** The user's yes is handled here, by code. The model has no way to place an order. */
     async function order(confirmation_id: string) {
       const { ok, data, raw } = await call('place_order', { confirmation_id });
-      // What changed at a table names the guests, so the model reads only that it changed.
-      if (!ok) return say(`I could not place the order. ${readError(raw)}`, ...(raw.includes('"cart_changed"') ? ['I could not place the order. It changed after the preview.'] : []));
+      if (!ok) return say(`I could not place the order. ${readError(raw)}`);
       if (data.status === 'NEEDS_SECOND_CONFIRMATION') {
         chat.pending = data.confirmation_id;
         emit({ type: 'preview', total: data.total, again: true });
@@ -190,12 +181,12 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm, ideas: ReturnType<
       let informed = false; // a tool reported on a real order in this turn, so the model may talk about it
       let changed = false; // the cart was changed in this turn and has something in it
       for (let step = 0; step < MAX_STEPS; step++) {
-        const reply = await llm([...system, ...chat.messages.map((m) => ('shown' in m ? { role: m.role, content: m.content } : m))], tools, sentenceStream(emit, () => informed), { mustUseTool: step === 0 && mustSearch(text) });
+        const reply = await llm([...system, ...chat.messages], tools, sentenceStream(emit, () => informed), { mustUseTool: step === 0 && mustSearch(text) });
         if (!reply.tool_calls?.length) {
           if (changed && !preview) preview = await previewed(); // A changed cart always ends in a preview.
           const said = sentences(reply.content), invented = !informed && said.some(claims);
           if (invented && !preview) return say('Nothing was ordered or cancelled just now. What would you like to do?');
-          return preview ? say(...askForYes(invented ? said.filter((s) => !claims(s)).join(' ') : reply.content, preview)) : say(reply.content || 'Sorry, I lost my train of thought. Could you say that again?');
+          return say(preview ? askForYes(invented ? said.filter((s) => !claims(s)).join(' ') : reply.content, preview) : reply.content || 'Sorry, I lost my train of thought. Could you say that again?');
         }
         chat.messages.push({ role: 'assistant', content: reply.content, tool_calls: reply.tool_calls });
         for (const c of reply.tool_calls) {
@@ -215,8 +206,7 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm, ideas: ReturnType<
         }
       }
       if (changed && !preview) preview = await previewed();
-      if (preview) say(...askForYes('', preview));
-      else say('I could not work that out. Could you put it another way?');
+      say(preview ? askForYes('', preview) : 'I could not work that out. Could you put it another way?');
     }
 
     async function previewed() {
@@ -224,13 +214,13 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm, ideas: ReturnType<
       return r.ok ? r.data : null;
     }
 
-    /** Fixed wording from real numbers, once for the person and once for the model. The model's own questions and copies of this summary are dropped, so "yes" can only mean this. */
+    /** Fixed wording from real numbers. The model's own questions and copies of this summary are dropped, so "yes" can only mean this. */
     function askForYes(modelText: string, p: any) {
       chat.pending = p.confirmation_id;
       emit({ type: 'preview', total: p.total, again: false, checks: p.checks ?? [] });
       const kept = sentences(modelText).filter((s) => !/\?|₹|\brs\b|\breply\b|\bconfirm|\blet me know\b|^note:/i.test(s) && !s.includes(p.restaurant_name)).join(' ').trim();
-      const text = (who: (i: any, n: number) => string) => `${kept ? `${kept}\n\n` : ''}${p.items.map((i: any, n: number) => `${i.for ? `${who(i, n)}: ` : `${i.quantity} x `}${i.name}`).join(', ')} from ${p.restaurant_name}, ₹${p.total}, about ${p.eta_minutes} minutes, to ${p.address}. ${p.allergens.length ? `Contains ${p.allergens.join(', ').replace('_', ' ')}` : 'It has none of the allergens we track'}.${p.will_ask_twice_because.map((r: string) => ` Note: ${r}`).join('')} Reply yes to place this order.`;
-      return [text((i) => i.for), text((_, n) => seat(n))] as const;
+      const items = p.items.map((i: any) => `${i.for ? `${i.for}: ` : `${i.quantity} x `}${i.name}`).join(', ');
+      return `${kept ? `${kept}\n\n` : ''}${items} from ${p.restaurant_name}, ₹${p.total}, about ${p.eta_minutes} minutes, to ${p.address}. ${p.allergens.length ? `Contains ${p.allergens.join(', ').replace('_', ' ')}` : 'It has none of the allergens we track'}.${p.will_ask_twice_because.map((r: string) => ` Note: ${r}`).join('')} Reply yes to place this order.`;
     }
   }
 
