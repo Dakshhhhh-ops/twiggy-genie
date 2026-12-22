@@ -5,12 +5,12 @@ export class AppError extends Error {
   code: string; status: number;
   constructor(code: string, message: string, status = 400) { super(message); this.code = code; this.status = status; }
 }
-/** An unexpected error, for our log: its code and message only. The whole error can carry query values such as chat text. */
 /** One way to write an amount wherever a person may read it: ₹1,343. */
 export const rupees = (n: number) => `₹${n.toLocaleString('en-IN')}`;
 /** One line per chat turn and per MCP request, for the log of a running server: who called what and how long it took, never what anyone wrote.
  *  Off until the real server starts, so tests and eval scripts, which start the app themselves, print only their own reports. */
 export const requestLog = { on: false, line(text: string) { if (this.on) console.log(text); } };
+/** An unexpected error, for our log: its code and message only. The whole error can carry query values such as chat text. */
 export const logError = (e: unknown) => console.error(`error ${(e as { code?: string })?.code ?? ''}: ${(e as Error)?.message ?? e}`);
 
 export const DIETS = ['veg', 'jain', 'eggetarian', 'nonveg'] as const;
@@ -129,6 +129,7 @@ const WANTED = /\b(?:love|can (?:eat|have)) (?:some |an? |the )?@\w+|@\w+ (?:is 
 const WISH = /\b(?:love|like|want|craving|need|get|give|bring|order|add|extra)(?: to (?:eat|have|try))? (?:(?:some|an?|the|me(?:in)?|us|\d+|boiled|fried|more) )*@\w+|@\w+ (?:bhi )?(?:please|chahiye|kar do|dalna|wala \w+)\b|\bshow (?:me(?:in)? )?(?:some |any )?@\w+|@\w+ (?:dish(?:es)?|items?|options?)\b/g;
 /** With one of these beside it, even a dish name is not a clear wish: "don't give me peanut chikki", "I want eggs removed". */
 const REJECTS = /\b(?:nahi|mat|never|\w+n't|dont|cant|wont|cannot|(?:do|did|can|could|should|would|will|must) not|no more|without|bina|avoid|stop\w*|die|kill\w*|poison\w*|ill|sick|mar|out|away|gone|off|remov\w*|exclud\w*|nowhere|zero)\b/;
+const DANGER = /\b(?:allergy|deadly|fatal|dangerous|die|dies|kill\w*|poison\w*|hospital|sick|ill|tabiyat|mar ja\w*|ulti)\b/;
 /** The message speaks against the food in some way, so it is never read as a wish for it. */
 export const rejects = (text: string) => REJECTS.test(plain(text));
 
@@ -223,7 +224,8 @@ export function unlabelled(text: string): string[] {
  * so when such a food is not in `settled` (a limit we already have, or an earlier answer), the agent asks instead of guessing.
  */
 export function unclearFoods(text: string, settled: string[]): Allergen[] {
-  const t = plain(text), ok = dietIn(t) === 'eggetarian' ? [...settled, 'egg'] : settled; // "I eat eggs but no meat" is clear about eggs
+  const said = plain(text), t = DANGER.test(said) ? MADE_OF.reduce((out, [food, names]) => out.replace(whole(names), food), said) : said; // "cheese is poison to me" is about dairy
+  const ok = dietIn(t) === 'eggetarian' ? [...settled, 'egg'] : settled; // "I eat eggs but no meat" is clear about eggs
   // "I want peanut chikki but I am allergic": an allergy to a food we could not read. Then no wish in the message is clear.
   const allergyUnread = ABOUT_ALLERGY.test(t) && !NO_ALLERGY.test(t) && !statedLimits(text, { allergens: [] }).allergens.length && !unlabelled(text).length;
   const parts = mark(t).split(/[.!?;,]+|\bbut\b/).map((part) => (allergyUnread || REJECTS.test(part) ? part : part.replace(WANTED, ' ').replace(WISH, ' ')));

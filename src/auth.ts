@@ -20,7 +20,7 @@ export interface AssistantLimits { max_day: number | null; restaurants: string[]
 const COLS = 'id, email, address, city, lat, lng, diet, allergens, budget';
 
 // Profiles also come from other people's scripts, so common spellings are accepted. Anything unclear is still an error.
-const DIET_WORDS: Record<string, Diet> = { vegetarian: 'veg', pureveg: 'veg', nonvegetarian: 'nonveg', egg: 'eggetarian', eggitarian: 'eggetarian' };
+const DIET_WORDS: Record<string, Diet> = { vegetarian: 'veg', pureveg: 'veg', nonvegetarian: 'nonveg', egg: 'eggetarian', eggitarian: 'eggetarian', omnivore: 'nonveg', any: 'nonveg' };
 const diet = z.preprocess((v) => {
   const word = String(v).toLowerCase().replace(/[^a-z]/g, '');
   return Object.hasOwn(DIET_WORDS, word) ? DIET_WORDS[word] : word;
@@ -30,7 +30,7 @@ const allergens = z.array(z.string()).nullish().transform((list) => (list ?? [])
 const budget = z.preprocess((v) => (typeof v === 'string' ? (v.trim() === '' ? null : Number(v)) : v), z.number().nonnegative().max(1_000_000).nullish())
   .transform((n) => Math.floor(n ?? 0) || null);
 
-const CITY_WORDS: Record<string, string> = { bangalore: 'bengaluru', bombay: 'mumbai', madras: 'chennai', 'new delhi': 'delhi' };
+export const CITY_WORDS: Record<string, string> = { bangalore: 'bengaluru', bombay: 'mumbai', madras: 'chennai', 'new delhi': 'delhi' };
 const city = z.string().transform((s, ctx) => {
   const word = s.split(',')[0].trim().toLowerCase();
   const wanted = Object.hasOwn(CITY_WORDS, word) ? CITY_WORDS[word] : word;
@@ -45,14 +45,16 @@ export const Profile = z.object({
   lng: z.number().min(-180).max(180).optional(),
 });
 /** Two things a caller may send that the data has no label for, turned into what the labels can check before anything is validated.
- *  "vegan" becomes vegetarian with no dairy, as in chat. The key "allergies" is read as "allergens", so a misspelt key cannot drop an allergy. */
+ *  "vegan" becomes vegetarian with no dairy, as in chat. Every key that looks like "allergens" is read, and one name may come without a list. */
 function asLabelled(body: unknown) {
   if (!body || typeof body !== 'object') return body;
-  const { allergies, ...rest } = body as Record<string, unknown>;
-  const list = rest.allergens ?? allergies;
+  const sent = body as Record<string, unknown>, keys = Object.keys(sent).filter((k) => /al+erg/i.test(k));
+  const rest = Object.fromEntries(Object.entries(sent).filter(([k]) => !keys.includes(k)));
+  const lists = keys.map((k) => sent[k]).map((v) => (typeof v === 'string' ? v.split(',') : v)).filter((v) => v != null);
+  const list = lists.every(Array.isArray) ? lists.flat() : lists.find((v) => !Array.isArray(v)); // anything else is refused below
   const vegan = String(rest.diet).toLowerCase().replace(/[^a-z]/g, '') === 'vegan';
   if (!vegan) return { ...rest, allergens: list };
-  return { ...rest, diet: 'veg', allergens: list == null || Array.isArray(list) ? [...(list ?? []), 'dairy'] : list };
+  return { ...rest, diet: 'veg', allergens: Array.isArray(list) ? [...list, 'dairy'] : list };
 }
 export const ProfileInput = z.preprocess(asLabelled, Profile);
 export const SignupInput = z.preprocess(asLabelled, Profile.extend({ email: z.email().max(254).toLowerCase(), password: z.string().min(8).max(200) }));

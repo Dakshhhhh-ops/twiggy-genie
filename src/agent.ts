@@ -99,7 +99,7 @@ const CLAIM = /\b(?:order|food|it|i|i've|we|we've|i have|we have)(?:'s| is| has|
 const claims = (s: string) => CLAIM.test(bare(s)) && !/\b(?:once|if|when|after|until|before|not)\b/i.test(s);
 /** `statuses` are those of the orders that tools returned in this turn. */
 const isTrue = (s: string, statuses: string[]) => (/\bcancel/.test(bare(s)) ? statuses.includes('CANCELLED') : statuses.length > 0);
-/** Then the guarantee: when a reply only touches the subject and no tool backs it, code adds NOTHING_DONE below it. Any word that may matter is here. */
+/** Then a second net: when a reply uses a word about ordering, paying or cancelling and no tool backs it, code adds NOTHING_DONE below it. Other wording can pass; the order itself cannot. Any word that may matter is here. */
 const ORDER_TALK = /\border\w*|\bplaced\b|\bconfirm\w*|\bbook(?:ed|ing)\b|\bpa(?:yment|id)\b|\bon (?:its|the) way\b|\bdelivered\b|\bout for delivery\b|\barriv(?:es|ing)\b|\bprepar(?:ed|ing)\b|\bwent through\b|\ball set\b|\bdone\b|\bho (?:ga[iy]\w*|chuk\w*|गया|गई|गयी|चुका)|\b(?:kar|laga|bhej|mangwa) di\w+|कर दिया|कर दी|बुक|भुगतान|पेमेंट|रास्ते/;
 const CANCEL_TALK = /\bcancel\w*|\brefund\w*|\bcalled off\b|रिफंड/;
 const NOTHING_DONE = 'To be clear: nothing has been ordered or cancelled in this message.';
@@ -192,14 +192,14 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm, ideas: ReturnType<
       messages: messages
         .filter((m) => (m.role === 'user' || (m.role === 'assistant' && !m.tool_calls)) && m.content) // text beside a tool call was a working note, and may claim an order
         .map((m) => ({ role: m.role, content: (m.role === 'assistant' && m.shown) || m.content })),
-      pending: open ? { total: waiting.preview.total as number, checks: (waiting.preview.checks ?? []) as string[], again: waiting.again } : null,
+      pending: open ? { id: waiting.preview.confirmation_id as string, total: waiting.preview.total as number, checks: (waiting.preview.checks ?? []) as string[], again: waiting.again } : null,
     };
   }
   const messages = async (userId: string) => (await load(userId)).messages;
   /** Emptied, not deleted: the version must go up, or a reply still being written would bring the old chat back. */
   const reset = (userId: string) => db.query(`UPDATE chats SET messages='[]', waiting=NULL, limits='{"allergens":[]}', version=version+1 WHERE user_id=$1`, [userId]);
 
-  async function turn(account: User, text: string, emit: Emit, confirmTotal?: number) {
+  async function turn(account: User, text: string, emit: Emit, confirmId?: string) {
     const started = Date.now(), log = { models: [] as string[], input_tokens: 0, output_tokens: 0, tools: [] as string[], claim_dropped: false, status_line: false };
     const chat = await load(account.id);
     text = text.replaceAll('\0', '');
@@ -258,7 +258,7 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm, ideas: ReturnType<
     let failure: unknown, saved = false;
     try {
       if (waiting?.for === 'order' && isYes(text)) await order(waiting);
-      else if (confirmTotal !== undefined && isYes(text)) say('That preview is no longer open, so nothing was ordered.'); // a button on an old screen
+      else if (confirmId !== undefined && isYes(text)) say('That preview is no longer open, so nothing was ordered.'); // a button on an old screen
       else if (waiting?.for === 'order' && isNo(text)) say('Okay, nothing was ordered.');
       else if (waiting?.for === 'cancel' && isNo(text)) say('Okay, your order was not cancelled.');
       else if (waiting?.for === 'cancel' && isYes(plain(text).replace(/\bcancel\b/, ''))) await cancel(waiting.order_id); // "yes, cancel it"
@@ -285,7 +285,7 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm, ideas: ReturnType<
 
     /** The user's yes is handled here, by code. The model has no way to place an order. */
     async function order({ preview, again }: Extract<Waiting, { for: 'order' }>) {
-      if (confirmTotal !== undefined && confirmTotal !== preview.total) return say(...askForYes('The total on your screen was not the total of this order, so nothing was ordered.', preview, again));
+      if (confirmId !== undefined && confirmId !== preview.confirmation_id) return say(...askForYes('Your screen showed another question, so nothing was ordered.', preview, again));
       const { ok, data, raw } = await call('place_order', { confirmation_id: preview.confirmation_id });
       // What changed at a table names the guests, so the model reads only that it changed.
       if (!ok) return say(`I could not place the order. ${readError(raw)}`, ...(raw.includes('"cart_changed"') ? ['I could not place the order. It changed after the preview.'] : []));
@@ -380,7 +380,7 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm, ideas: ReturnType<
 
     function waitForYes(preview: any, again: boolean) {
       chat.waiting = { for: 'order', preview, again };
-      answer.push({ type: 'preview', total: preview.total, again, checks: preview.checks ?? [] });
+      answer.push({ type: 'preview', id: preview.confirmation_id, total: preview.total, again, checks: preview.checks ?? [] });
     }
 
     async function previewed() {

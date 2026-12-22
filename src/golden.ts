@@ -11,16 +11,16 @@ import { AppError } from './rules.ts';
 export function redact(text: string, user: Pick<User, 'address' | 'email'>) {
   const words = (s: string | null) => s?.match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
   const address = words(user.address), email = words(user.email);
-  // The whole email, and any two or more neighbouring words of the address: "12 MG Road" goes when the address is "12 MG Road, Camp". Longest first.
-  const parts = address.flatMap((_, from) => address.slice(from + 1).map((_, n) => address.slice(from, from + n + 2)));
-  const known = [email, ...(address.length === 1 ? [address] : parts)].filter((p) => p.length).sort((a, b) => b.length - a.length);
-  // Only letters and digits are in these patterns, so nothing needs escaping, and any punctuation may stand between the words.
-  const pattern = known.map((p) => p.join('[^\\p{L}\\p{N}]+')).join('|');
-  const out = pattern ? text.replace(new RegExp(`(?<![\\p{L}\\p{N}])(?:${pattern})(?![\\p{L}\\p{N}])`, 'giu'), '[removed]') : text;
+  // Only letters and digits are in these patterns, so nothing needs escaping. Between the words any punctuation may stand.
+  const between = '[^\\p{L}\\p{N}]+', any = `(?:${[...new Set(address)].sort((a, b) => b.length - a.length).join('|')})`;
+  // The whole email, and any two or more words of the address in a row: "12 MG Road" goes when the address is "12 MG Road, Camp".
+  // The words are listed once, so a 300-character address stays quick. Listing every run of them once held up the server for seconds.
+  const known = [email.join(between), address.length > 1 ? `${any}(?:${between}${any})+` : address.join('')].filter(Boolean);
+  const out = known.length ? text.replace(new RegExp(`(?<![\\p{L}\\p{N}])(?:${known.join('|')})(?![\\p{L}\\p{N}])`, 'giu'), '[removed]') : text;
   return out
     .replace(/[\p{L}\p{M}\p{N}_.+-]+@[\p{L}\p{N}_.-]*[\p{L}\p{N}]/gu, '[email]') // also a payment id such as asha@okaxis
     .replace(/[\w.+-]+\s*[([]?\bat\b[)\]]?\s*[\w-]+\s*[([]?\bdot\b[)\]]?\s*\w+/gi, '[email]') // ravi at example dot com
-    .replace(/[+(]*\p{Nd}(?:[\s().+\p{Pd}]{0,3}\p{Nd}){7,}/gu, '[phone]'); // 8 or more digits in any script and grouping: phones, cards
+    .replace(/[+(]*\p{Nd}(?:[^\p{L}\p{N}]{0,3}\p{Nd}){7,}/gu, '[phone]'); // 8 or more digits in any script and grouping: phones, cards
 }
 
 /** Stored without the user's id. The profile keeps only the fields a test needs. */

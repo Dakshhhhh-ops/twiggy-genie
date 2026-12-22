@@ -156,10 +156,10 @@ async function openShop() {
   focusStart();
   approvals.start(user).catch((err) => bubble('error', err.message));
 }
-/** The Yes and Not yet buttons under an order question, with the checks the server ran. Yes sends the total it shows, so an old screen cannot order a newer cart. */
+/** The Yes and Not yet buttons under an order question, with the checks the server ran. Yes sends the id of this question, so an old screen cannot answer a newer one. */
 function askYes(preview) {
   $('log').append(el('div', { className: 'confirm' }, checkList(preview.checks), el('div', { className: 'actions' },
-    el('button', { className: 'primary', textContent: `Yes, order for ${rupees(preview.total)}`, onclick: () => send('yes', preview.total) }),
+    el('button', { className: 'primary', textContent: `Yes, order for ${rupees(preview.total)}`, onclick: () => send('yes', preview.id) }),
     el('button', { textContent: 'Not yet', onclick: () => send('not yet') }))));
 }
 /** Buttons for another question code asked, such as "Keep it out" or "I want it". Typing the answer works as well. */
@@ -229,7 +229,7 @@ function saveOffer() {
       refocus(box.firstChild);
     }), box); },
   },
-  el('p', { textContent: 'This saves your messages (up to the last 12), Genie\'s replies, and your diet, allergies, city and budget. We try to remove your email, payment ids, long numbers such as phone numbers, and your saved address or parts of it. A name, another address, or something written in an unusual way can stay, so check your messages first. Your account id is not stored with it. Your messages may become a public test case.' }),
+  el('p', { textContent: 'This saves your messages (up to the last 12), Genie\'s replies, and your diet, allergies, city and budget. We try to remove your email, payment ids, long numbers such as phone numbers, and your saved address or parts of it. A name, another address, or something written in an unusual way can stay, so check your messages first. Your account id is not stored with it, but the chat stays on your account until you start a new one, so the two could be matched. Your messages may become a public test case.' }),
   note,
   el('div', { className: 'actions' },
     el('button', { className: 'primary', textContent: 'Save this chat' }),
@@ -242,8 +242,8 @@ const attempt = async (run, where) => {
   try { await run(); } catch (err) { where.querySelector('.bad')?.remove(); where.append(el('p', { className: 'bad', textContent: err.message })); }
 };
 
-/** `confirm_total` is the total printed on the Yes button that was tapped, so the server never orders something this page did not show. */
-async function send(text, confirm_total) {
+/** `confirm_id` names the question whose Yes button was tapped, so the server never orders something this page did not show. */
+async function send(text, confirm_id) {
   if (busy || !text.trim()) return;
   busy = mayConfirm = true;
   if (heard) $('message').value = '';
@@ -264,7 +264,7 @@ async function send(text, confirm_total) {
   let reply = null, preview = null, choices = null, arrived = false, finished = false, tableCode = null;
   const down = () => $('log').lastChild.scrollIntoView({ block: 'end' });
   try {
-    const res = await api('/api/chat', { method: 'POST', body: { message: text, confirm_total } });
+    const res = await api('/api/chat', { method: 'POST', body: { message: text, confirm_id } });
     arrived = true;
     for await (const e of events(res)) {
       if (e.type === 'text') { reply ??= bubble('assistant', ''); reply.lastChild.replaceWith(words(tidyAmounts(reply.lastChild.textContent + e.delta))); }

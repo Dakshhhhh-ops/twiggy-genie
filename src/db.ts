@@ -62,6 +62,10 @@ CREATE INDEX IF NOT EXISTS approvals_by_user ON approvals (user_id, created_at D
 CREATE INDEX IF NOT EXISTS confirmations_by_user ON confirmations (user_id);
 CREATE INDEX IF NOT EXISTS orders_by_token ON orders (token_id) WHERE token_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS diners_by_table ON diners (code);
+CREATE INDEX IF NOT EXISTS tables_by_host ON tables (host_id);
+CREATE INDEX IF NOT EXISTS tokens_by_user ON tokens (user_id);
+CREATE INDEX IF NOT EXISTS approvals_by_token ON approvals (token_id);
+CREATE INDEX IF NOT EXISTS approvals_by_confirmation ON approvals (confirmation_id);
 -- Old rows are cleared at each start: rate-limit counters a day after they ran out, and previews a day after they expired unless an approval points at them.
 DELETE FROM hits WHERE resets_at < now() - interval '1 day';
 DELETE FROM confirmations c WHERE expires_at < now() - interval '1 day' AND NOT EXISTS (SELECT 1 FROM approvals a WHERE a.confirmation_id = c.id);`;

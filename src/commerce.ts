@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import type { User } from './auth.ts';
+import { CITY_WORDS, type User } from './auth.ts';
 import type { Db, Queryable } from './db.ts';
 import { plain } from './hinglish.ts';
 import { createTables } from './table.ts';
@@ -19,26 +19,38 @@ export const FILLER = new Set(`a an the some any all only just also and or but f
   food dish dishes meal meals lunch dinner breakfast snack snacks light something anything item items option options cuisine restaurant restaurants place open
   good nice great tasty delicious best top popular cheap cheaper cheapest please pure jain vegan eggless spicy mild less more than
   one two three four five six seven eight nine ten dozen couple few plate plates piece pieces portion portions serving servings people person persons office home family friends team party
+  best rated rating very extra quick quickly nearby affordable fresh craving asap hot kids favourite favorite famous rs rupees
+  wait rush sure maybe idea worries problem thanks thank hurry
   arrive arrives arriving deliver delivered delivery time min mins minute minutes
   mujhe mein hum hai ho hoon ka ke ki ko se aur ya bhi wala kuch koi khana chahiye accha acha achha sasta saste sasti do ek teen kar liye bhai ji haan abhi`.split(/\s+/));
-const BUDGET_WORDS = /^(?:\d+k?|under|below|within|less|than|more|upto|up|to|at|most|max|maximum|budget|rs|cheaper|between|above|over|around|about|hundred|thousand)$/;
+const BUDGET_WORDS = /^(?:\d+k?|under|below|within|less|than|more|upto|up|to|at|most|max|maximum|budget|rs|cheaper|between|above|over|around|about|hundred|thousand|andar|tak|kam|rupaye|rupees)$/;
 const CANCELLABLE = ['PLACED', 'ACCEPTED'];
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i; // checked before Postgres sees it, so a bad id is a clear error
 const DIET_NAMES: Record<Diet, string> = { veg: 'vegetarian', jain: 'Jain', eggetarian: 'eggetarian', nonveg: 'non-vegetarian' };
 /** The words of a text, without punctuation. */
 const wordsOf = (text: string): string[] => text.toLowerCase().match(/[\p{L}\p{M}\p{N}_]+/gu) ?? [];
 const VEG_WORD = /^veg(?:gie|etarian)?s?$/;
-const WORD = '[\\p{L}\\p{M}\\p{N}_]+', LISTED = `${WORD}(?:,? (?:and|or|nor|aur|ya) ${WORD})*`;
+const WORD = '[\\p{L}\\p{M}\\p{N}_]+', // A comma goes on with the list only when an "and" or "or" follows: "no chicken, fish or egg" is one list, "no paneer, biryani please" is not.
+  LISTED = `${WORD}(?:(?:\\s*,\\s*${WORD})*,? (?:and|or|nor|aur|ya) ${WORD}|\\s*[&/]\\s*${WORD})*`;
 /** What the user refuses: "no paneer", "without chicken or egg", "allergic to fish", then "chicken-free", "paneer ke bina", "fish allergy". */
 const REFUSED = new RegExp(`(?<![\\p{L}\\p{M}\\p{N}_])(?:` +
   `(?:no|not|non|(?:do|ca)n'?t|without|bina|avoid|except|allergy to|free (?:of|from))[ -](?:(?:any|the|a|an|too|much|more|very|extra|added|want|like|eat|with) )*(${LISTED})|` +
-  `(${LISTED})(?:[ -]free(?! (?:of|from|delivery))|(?: (?:se|ki|ka|ke|mujhe))*[ -]allergy(?! to)| ke bina| nahi)(?![\\p{L}\\p{M}]))`, 'gu');
+  `(${LISTED})(?:[ -]free(?! (?:of|from|delivery))|(?: (?:se|ki|ka|ke|mujhe))*[ -]allergy(?! to)| ke bina|(?: wala)? nahi)(?![\\p{L}\\p{M}]))`, 'gu');
 /** "biryanis" and "curries" become the start of "biryani" and "curry". */
-const singular = (w: string) => (w.length > 3 ? w.replace(/(?:ie)?s$/, '') : w);
+const singular = (w: string) => { const stem = w.replace(/(?:ie)?s$/, ''); return stem.length > 2 ? stem : w; };
+/** Words people type, as the menus write them. Read before anything else in a search. */
+const MENU_WORDS: [typed: RegExp, menu: string][] = [
+  [/\b(?:biriyani|briyani|biriani|biryaani)/g, 'biryani'], [/\bchi(?:ken|kken|cken)\b/g, 'chicken'], [/\bpann?i?er\b/g, 'paneer'], [/\bidl(?:y|ies|ys)\b/g, 'idli'], [/\bdos(?:ai|ais|e)\b/g, 'dosa'],
+  [/\bs(?:ze|che)ch?uan\b/g, 'schezwan'], [/\bpoori\b/g, 'puri'], [/\bvadapav\b/g, 'vada pav'], [/\bjh[ie]+ng[ae]\b/g, 'prawn'], [/\bkekd[ae]\b/g, 'crab'],
+  [/\b(?:sweet dish(?:es)?|sweets?|meetha|mithai)\b(?! \w+ \d)/g, 'dessert'],
+  [/\b\d+ ?x\b|\bx ?\d+\b/g, ' '], // "2x dosa" is how many
+  [/\b(?:any(?:thing| dish| food)|all|everything) (?:but|except)\b/g, 'without'],
+];
 
 /** Everything a search says in words. Limits and refusals are taken out first, so a refused dish can never become a wanted one. */
 function readQuery(text: string) {
   const said = statedLimits(text, { allergens: [] });
+  const eggToo = /\begg/.test(text); // "veg or egg biryani" is not a vegetarian search
   const minutes = /\b(\d+) ?(?:min|mins|minutes?)\b/.exec(text); // "in 30 minutes" is a time, not a number of dishes
   const mild = /\bmild\b|\b(?:no|not|less|non|without)[ -](?:(?:too|very|so) )?(?:spicy|spice)\b/g;
   const without: string[] = [];
@@ -58,7 +70,7 @@ function readQuery(text: string) {
     without: [...new Set(without.filter((w) => isName(w) && !isAllergen(w)).map(singular))],
     allergens: [...said.allergens, ...parseAllergens(without.filter(isAllergen))],
     allergic: /\ballergy\b/.test(text),
-    diets: [said.diet, veg && !meat ? 'veg' as const : undefined],
+    diets: [said.diet, veg && !meat && !eggToo ? 'veg' as const : undefined],
     onlyMeat: meat && !veg,
     max_price: said.budget, max_eta_minutes: minutes ? Number(minutes[1]) : undefined,
     sort: /\b(?:cheap(?:er|est)?|sast[aei])\b/.test(rest) ? 'price' as const : undefined,
@@ -84,10 +96,12 @@ export async function createCommerce(db: Db) {
   const restaurantOf = (id: string) => restaurants.get(id.trim().toUpperCase()) ?? fail('not_found', `No restaurant ${id}.`, 404);
   const dishOf = (id: string) => dishes.get(id.trim().toUpperCase()) ?? fail('not_found', `No dish ${id}.`, 404);
   // Written once: building this text again for every word of every search could hold up the whole server for seconds.
+  // Each word starts after a space, and a search looks for " word": "ice" is not in "rice", and "dosa" still finds "dosas".
   const texts = new Map(dishes.values().map((d) => {
-    const r = restaurantOf(d.restaurant_id), text = `${d.name} ${r.cuisine}`.toLowerCase();
-    return [d.id, { dish: text, full: `${text} ${r.name.toLowerCase()}` }];
+    const r = restaurantOf(d.restaurant_id), text = ` ${wordsOf(`${d.name} ${r.cuisine}`).join(' ')}`;
+    return [d.id, { dish: text, full: `${text} ${wordsOf(r.name).join(' ')}` }];
   }));
+  const has = (text: string, word: string) => text.includes(` ${word}`);
   const dishText = (d: Dish) => texts.get(d.id)!.dish, fullText = (d: Dish) => texts.get(d.id)!.full;
   const dishView = (d: Dish) => ({
     dish_id: d.id, name: d.name, veg_type: d.veg_type, jain_friendly: d.jain_friendly, spice_level: d.spice_level,
@@ -104,9 +118,13 @@ export async function createCommerce(db: Db) {
     const serves = (r: Restaurant) => kind.every((w) => wordsOf(r.cuisine).map(singular).includes(w)); // whole words, so "Indian" is South and North Indian
     const isCuisine = kind.length > 0 && restaurants.values().some(serves);
     // plain() writes known Hindi words in English and every spelling of non-veg as "nonveg". The user's own city goes, because every search is there anyway.
-    const asked = plain(`${input.query ?? ''} ${isCuisine ? '' : input.cuisine ?? ''}`).replace(new RegExp(`\\b${user.city.toLowerCase()}\\b`, 'g'), ' ');
+    const typed = `${input.query ?? ''} ${isCuisine ? '' : input.cuisine ?? ''}`.toLowerCase();
+    const cityNames = [user.city.toLowerCase(), ...Object.keys(CITY_WORDS).filter((c) => CITY_WORDS[c] === user.city.toLowerCase())].join('|');
+    const asked = plain(MENU_WORDS.reduce((t, [from, to]) => t.replace(from, to), typed)).replace(new RegExp(`\\b(?:${cityNames})\\b`, 'g'), ' ');
     // Every restaurant name ends in a number. The full name, as whole words, means that one place; any other number is how many to order.
     const place = restaurants.values().find((r) => ` ${wordsOf(asked).join(' ')} `.includes(` ${r.name.toLowerCase()} `));
+    // "Spice House 7" when only Spice House 64 exists: say so, instead of quietly showing another place.
+    const missing = place ? undefined : restaurants.values().map((r) => r.name.toLowerCase().replace(/ \d+$/, '')).map((name) => new RegExp(`\\b${name} \\d+\\b`).exec(asked)?.[0]).find(Boolean);
     const said = readQuery(place ? asked.replace(new RegExp(`\\b${wordsOf(place.name).join('\\W+')}\\b`), ' ') : asked);
     const { words } = said, diets = [input.diet, ...said.diets].filter((d) => d != null);
     const f = {
@@ -116,11 +134,11 @@ export async function createCommerce(db: Db) {
       max_price: Math.min(input.max_price ?? Infinity, said.max_price ?? Infinity),
     };
     // Names and allergens are all we know about a dish. A refusal they cannot answer finds nothing, because ignoring it would look like a promise.
-    const unchecked = said.without.filter((w) => said.allergic || !dishes.values().some((d) => dishText(d).includes(w)));
+    const unchecked = said.without.filter((w) => said.allergic || !dishes.values().some((d) => has(dishText(d), w)));
     // "biryani" means the food, not a dessert from "Biryani Hub". Restaurant names count only when a word like "hub" is in no dish name.
-    const namesRestaurant = words.some((w) => !dishes.values().some((d) => dishText(d).includes(w)));
+    const namesRestaurant = words.some((w) => !dishes.values().some((d) => has(dishText(d), w)));
     const searchText = namesRestaurant ? fullText : dishText;
-    const refused = (d: Dish) => said.without.some((w) => dishText(d).includes(w));
+    const refused = (d: Dish) => said.without.some((w) => has(dishText(d), w));
     const breaksRules = (d: Dish) => blockedFor(user, d, f.exclude_allergens) || diets.some((diet) => rule(d, diet, []));
     let blocked = 0, filtered = 0, closed = 0, unwanted = 0;
     const blockedAt = new Set<string>(); // restaurants that have it, but not for this user
@@ -130,12 +148,12 @@ export async function createCommerce(db: Db) {
     const overBudget = (d: { price: number }) => budget !== null && d.price > budget;
     const best = (a: { price: number; rating: number }, b: typeof a) => (f.max_price === Infinity && Number(overBudget(a)) - Number(overBudget(b))) || (f.sort === 'price' && a.price - b.price) || b.rating - a.rating;
     for (const r of restaurants.values()) {
-      if (unchecked.length || r.city !== user.city || (place && r !== place)) continue;
+      if (missing || unchecked.length || r.city !== user.city || (place && r !== place)) continue;
       const fits = r.rating >= (f.min_rating ?? 0) && (!isCuisine || serves(r));
       const travel = travelMinutes(r, user);
       const matches = [];
       for (const d of menus.get(r.id) ?? []) {
-        if (!words.every((w) => searchText(d).includes(w))) continue;
+        if (!words.every((w) => has(searchText(d), w))) continue;
         if (!r.is_open) { closed++; continue; }
         if (refused(d) || (said.onlyMeat && d.veg_type !== 'nonveg')) { unwanted++; continue; }
         if (!fits || d.price > f.max_price || d.prep_minutes + travel > (f.max_eta_minutes ?? Infinity) ||
@@ -163,10 +181,11 @@ export async function createCommerce(db: Db) {
     }
     /** An empty result alone makes a model guess the reason, so say it. */
     function whyEmpty() {
+      if (missing) return `There is no restaurant called "${missing}". Tell the user so, and search again with the dish or cuisine they want.`;
       if (unchecked.length) return `Dish names and labels cannot show whether a dish has "${unchecked.join('", "')}". Tell the user this cannot be checked, then search again without it. Labelled allergens: ${ALLERGENS.join(', ')}.`;
       if (place && place.city !== user.city) return `${place.name} is in ${place.city} and does not deliver in ${user.city}.`;
       if (isCuisine && !restaurants.values().some((r) => r.city === user.city && r.is_open && serves(r))) return `There is no open ${input.cuisine} restaurant in ${user.city}.`;
-      const unknown = words.filter((w) => !dishes.values().some((d) => searchText(d).includes(w)));
+      const unknown = words.filter((w) => !dishes.values().some((d) => has(searchText(d), w)));
       const foreign = unknown.filter((w) => /[^a-z0-9_]/.test(w));
       if (foreign.length) return `The words "${foreign.join('", "')}" were not understood. Search again with the dish name in English letters, for example "paneer" or "dosa".`;
       if (unknown.length) return `No dish or restaurant has "${unknown.join('", "').replaceAll('_', ' ')}" in its name. If that describes a mood or a meal, search again without it.`;
@@ -177,7 +196,7 @@ export async function createCommerce(db: Db) {
         closed && `${closed} are at closed restaurants`,
       ].filter(Boolean);
       if (reasons.length) return `${reasons.join('; ')}.`;
-      if (!dishes.values().some((d) => words.every((w) => searchText(d).includes(w)))) return `No dish has "${words.join('" and "')}" together in its name. Search for one of them at a time.`;
+      if (!dishes.values().some((d) => words.every((w) => has(searchText(d), w)))) return `No dish has "${words.join('" and "')}" together in its name. Search for one of them at a time.`;
       return `No restaurant in ${user.city} has this at any price.`;
     }
   }
@@ -356,7 +375,7 @@ export async function createCommerce(db: Db) {
 
   async function track(user: User, orderId?: string, q: Queryable = db) {
     if (orderId !== undefined && !UUID.test(orderId)) fail('not_found', 'That is not an order id. Call track_order without one for the latest order.', 404);
-    const { rows } = await q.query('SELECT * FROM orders WHERE user_id=$1 AND ($2::text IS NULL OR id::text=$2) ORDER BY placed_at DESC LIMIT 1', [user.id, orderId ?? null]);
+    const { rows } = await q.query('SELECT * FROM orders WHERE user_id=$1 AND ($2::text IS NULL OR id::text=$2) ORDER BY placed_at DESC LIMIT 1', [user.id, orderId?.toLowerCase() ?? null]);
     return rows[0] ? orderView(rows[0]) : fail('not_found', orderId ? `No order ${orderId}.` : 'No orders yet.', 404);
   }
 

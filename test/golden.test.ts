@@ -115,3 +115,10 @@ test('only labelled chats become test cases, and a mistyped label is an error', 
   assert.throws(() => accept([{ ...entry('c', { diet_ok: true }), profile: { diet: 'nonveg', allergens: [], city: 'Pune' } }], []), /checks nothing/);
   assert.equal(accept([entry('d', { max_total: 300 })], []).golden[0].id, 1001);
 });
+
+test('a very long address does not slow the server down', () => {
+  const user = { address: Array.from({ length: 150 }, (_, i) => String.fromCharCode(97 + (i % 26))).join(' '), email: null };
+  const started = performance.now();
+  redact('a b c d e f g '.repeat(70), user);
+  assert.ok(performance.now() - started < 500, 'listing every run of its words took minutes');
+});

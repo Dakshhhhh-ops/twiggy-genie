@@ -6,7 +6,7 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import { z } from 'zod';
 import { createAgent } from './agent.ts';
 import { createApprovals } from './approvals.ts';
-import { AssistantInput, assistants, connectAssistant, createUser, login, LoginInput, ProfileInput, revokeAssistant, SignupInput, updateProfile, userFromHeader } from './auth.ts';
+import { AssistantInput, assistants, connectAssistant, createUser, login, LoginInput, Profile, ProfileInput, revokeAssistant, SignupInput, updateProfile, userFromHeader } from './auth.ts';
 import { createCommerce } from './commerce.ts';
 import type { Db } from './db.ts';
 import { saveChat } from './golden.ts';
@@ -14,12 +14,12 @@ import { createIdeas, type World } from './ideas.ts';
 import { createLlm, type Llm } from './llm.ts';
 import { buildMcpServer } from './mcp.ts';
 import { evalResults } from './results.ts';
-import { AppError, DIETS, logError, parseAllergens, requestLog } from './rules.ts';
+import { AppError, logError, parseAllergens, requestLog } from './rules.ts';
 import { DinerInput, type Who } from './table.ts';
 
 const num = z.preprocess((v) => (v === '' ? undefined : v), z.coerce.number().optional()); // "?max_price=" means no limit, not a limit of 0
 const SearchQuery = z.object({
-  query: z.string().max(100).optional(), cuisine: z.string().max(50).optional(), diet: z.enum(DIETS).optional(), sort: z.enum(['rating', 'price']).optional(),
+  query: z.string().max(100).optional(), cuisine: z.string().max(50).optional(), diet: Profile.shape.diet.optional(), sort: z.enum(['rating', 'price']).optional(),
   exclude_allergens: z.string().optional().transform((s) => parseAllergens(s ? s.split(',') : [])),
   max_price: num, min_rating: num, max_eta_minutes: num, min_spice: num, max_spice: num, limit: z.coerce.number().int().min(1).max(20).optional(),
 });
@@ -107,14 +107,21 @@ export async function createApp(db: Db, llm: Llm = createLlm(), world: World = {
   app.get('/api/me', async (req, res) => { res.json(await profile(req)); });
   app.put('/api/me', async (req, res) => {
     const user = await me(req);
-    // A profile is replaced whole. Leaving the allergens out must not quietly erase an allergy.
+    // Leaving the allergens out must not quietly erase an allergy.
     if (req.body?.allergens === undefined && req.body?.allergies === undefined) throw new AppError('bad_request', 'Send the whole profile. "allergens" is missing: send [] if there are none.');
-    await updateProfile(db, user.id, ProfileInput.parse(req.body));
+    // A budget or an address that is left out stays as it was; the address only while the city is the same.
+    const sent = ProfileInput.parse({ budget: user.budget, ...req.body });
+    const here = !sent.address && sent.city === user.city ? { address: user.address, lat: user.lat, lng: user.lng } : {};
+    await updateProfile(db, user.id, { ...sent, ...here });
     res.json(await profile(req));
   });
 
   app.get('/api/ideas', async (req, res) => { res.json(await ideas(await me(req))); });
-  app.get('/api/restaurants', async (req, res) => { res.json(shop.search(await me(req), SearchQuery.parse(req.query))); });
+  app.get('/api/restaurants', async (req, res) => {
+    const user = await me(req);
+    await limit(`search:${user.id}`, 300, 1); // as on /mcp
+    res.json(shop.search(user, SearchQuery.parse(req.query)));
+  });
   app.get('/api/restaurants/:id/menu', async (req, res) => { res.json(shop.menu(await me(req), req.params.id)); });
   app.get('/api/cart', async (req, res) => { res.json(await shop.cart(await me(req))); });
   app.post('/api/cart/items', async (req, res) => {
@@ -182,8 +189,8 @@ export async function createApp(db: Db, llm: Llm = createLlm(), world: World = {
   });
   app.post('/api/chat', async (req, res) => {
     const user = await me(req);
-    // confirm_total is the total printed on the Yes button, so a yes from an old screen cannot order something else.
-    const { message, confirm_total } = z.object({ message: z.string().trim().min(1).max(1000), confirm_total: z.number().optional() }).parse(req.body);
+    // confirm_id is the question the Yes button belongs to: a yes from an old screen cannot order another cart, nor answer the second question with the first.
+    const { message, confirm_id } = z.object({ message: z.string().trim().min(1).max(1000), confirm_id: z.string().max(64).optional() }).parse(req.body);
     await limit(`chat:${user.id}`, 40, 10);
     // Test tokens are free to make, so model use is also capped per address and for the whole site. This slows abuse down;
     // it cannot protect the free quota, which is smaller than any cap that still lets people try the chat.
@@ -191,7 +198,7 @@ export async function createApp(db: Db, llm: Llm = createLlm(), world: World = {
     if (user.token!.scope === 'eval') await limit('chat-guests', 1000, 24 * 60); // guests and test tokens share half the day's cap, so they cannot turn chat off for people who signed up
     await limit('chat-all', 2000, 24 * 60);
     const send = stream(res);
-    try { await genie.turn(user, message, send, confirm_total); } catch (e) {
+    try { await genie.turn(user, message, send, confirm_id); } catch (e) {
       if (!(e instanceof AppError)) logError(e);
       send({ type: 'error', message: e instanceof AppError ? e.message : 'Something went wrong. Please try again.' });
     }
@@ -278,7 +285,8 @@ export async function createApp(db: Db, llm: Llm = createLlm(), world: World = {
     const started = Date.now();
     await transport.handleRequest(req, res, req.body);
     // One line per request for the log: who, which tools, how long. No arguments and no results.
-    const calls = (Array.isArray(req.body) ? req.body : [req.body]).map((m) => (m?.method === 'tools/call' ? m.params?.name : m?.method));
+    // A name is written by the client, so anything that is not a plain tool or method name is logged as "other".
+    const calls = (Array.isArray(req.body) ? req.body : [req.body]).map((m) => String(m?.method === 'tools/call' ? m.params?.name : m?.method)).map((n) => (/^(?:search_restaurants|get_menu|add_to_cart|view_cart|preview_order|place_order|track_order|cancel_order|initialize|ping|tools\/list|notifications\/initialized)$/.test(n) ? n : 'other'));
     requestLog.line(`mcp ${user.id.slice(0, 8)} ${calls.slice(0, 5).join(',')}${calls.length > 5 ? ` +${calls.length - 5}` : ''} ${Date.now() - started}ms`);
   });
   app.all('/mcp', (_req, res) => { res.status(405).set('Allow', 'POST').json({ error: 'method_not_allowed', message: 'Use POST.' }); });

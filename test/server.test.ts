@@ -26,7 +26,9 @@ test('a vegan profile is kept as vegetarian with no dairy, and a misspelt key ca
   const vegan = await me({ diet: 'Vegan', allergens: ['peanut'] });
   assert.deepEqual([vegan.diet, vegan.allergens], ['veg', ['dairy', 'peanut']]);
   assert.deepEqual((await me({ diet: 'vegan', allergens: undefined })).allergens, ['dairy']);
-  assert.equal((await token({ diet: 'vegan', allergens: 'peanut' })).status, 400, 'a bad list is still an error');
+  assert.deepEqual((await me({ diet: 'vegan', allergens: 'peanut' })).allergens, ['dairy', 'peanut'], 'one name without a list');
+  assert.equal((await token({ allergens: 7 })).status, 400, 'anything else is an error');
+  for (const key of ['allergies', 'allergen', 'Allergens', 'alergens']) assert.deepEqual((await me({ allergens: [], [key]: ['peanut'] })).allergens, ['peanut'], key);
   const { allergens, ...rest } = PROFILE;
   assert.deepEqual((await me({ ...rest, allergens: undefined, allergies: ['peanut'] })).allergens, ['peanut']);
 });

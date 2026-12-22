@@ -13,7 +13,7 @@ export const tidyAmounts = (text) => text.replace(/₹\s?(\d+)(?!,?\d)/g, (_, n)
 /** Server messages are also read by models. For a person, this takes out ids such as (D0621), status codes and tips for a model such as "Call preview_order". */
 export function forPerson(text) {
   return tidyAmounts(text)
-    .replace('This confirmation id is unknown, used or expired.', 'This question is no longer open. Review the order again.')
+    .replace('This confirmation id is unknown or expired.', 'This question is no longer open. Review the order again.')
     .replace(/ ?\(?\b[DR]\d{3,4}\b\)?/g, '')
     .replace(/\b[A-Z]+(?:_[A-Z]+)*\b/g, (word) => STAGES[word]?.toLowerCase() ?? word)
     .replaceAll('tree_nut', 'tree nut')
@@ -22,7 +22,7 @@ export function forPerson(text) {
     .replace(/(^|[.!?] )([a-z])/g, (_, start, letter) => start + letter.toUpperCase())
     .trim();
 }
-/** Input the server refused comes as "✖ Too big: ... → at budget". This says it in a sentence, for the field of that name. */
+/** Input the server refused comes as "budget: Too big: ...; email: ...". This says it in a sentence, for the field of that name. */
 const FIELD_ERRORS = {
   budget: 'The budget must be a whole number from ₹1 to ₹10,00,000.', address: 'The address needs 3 to 300 letters.',
   email: 'Write a full email address, such as name@example.com.', password: 'The password needs at least 8 characters.',
@@ -54,9 +54,9 @@ export async function request(path, { method = 'GET', body, headers, signal } = 
   });
   if (res.ok) return res;
   const { message = 'Twiggy could not be reached. Please try again.', ...data } = await res.json().catch(() => ({}));
-  const fields = FIELDS_OF[data.error] ?? [...message.matchAll(/→ at (\w+)/g)].map(([, field]) => field);
-  const text = message.startsWith('✖')
-    ? fields.map((f) => FIELD_ERRORS[f]).filter(Boolean).join(' ') || 'Something in this form is not right. Please check it.'
+  const fields = FIELDS_OF[data.error] ?? message.split('; ').map((part) => /^(\w+): /.exec(part)?.[1]).filter((name) => name in FIELD_ERRORS);
+  const text = data.error === 'bad_request' && fields.length
+    ? fields.map((f) => FIELD_ERRORS[f]).join(' ')
     : forPerson(message) || 'That did not work. Please try again.';
   throw Object.assign(new Error(text), data, { fields, status: res.status });
 }

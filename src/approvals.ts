@@ -33,7 +33,7 @@ export function createApprovals(db: Db, shop: Commerce) {
        t.max_day, t.restaurants, t.expires_at AS token_expires_at, t.expires_at > now() AS token_live,
        a.status='WAITING' AND NOT c.used AND c.expires_at > now() AS open, extract(epoch FROM c.expires_at - now())::int AS seconds_left
      FROM approvals a JOIN confirmations c ON c.id = a.confirmation_id JOIN tokens t ON t.token_id = a.token_id
-     WHERE a.user_id=$1 AND ($2::text IS NULL OR a.id::text=$2) AND ($3::text IS NULL OR a.token_id::text=$3) ORDER BY a.created_at DESC LIMIT 1`, [user.id, id ?? null, tokenId ?? null])).rows[0]);
+     WHERE a.user_id=$1 AND ($2::text IS NULL OR a.id::text=$2) AND ($3::text IS NULL OR a.token_id::text=$3) ORDER BY a.created_at DESC LIMIT 1`, [user.id, id?.toLowerCase() ?? null, tokenId ?? null])).rows[0]);
 
   /** Ends waiting requests and spends their confirmation ids, so nothing can order with them later. */
   const close = (q: Queryable, user: User, status: 'DECLINED' | 'FAILED', reason: string, id?: string) => q.query(
@@ -65,9 +65,10 @@ export function createApprovals(db: Db, shop: Commerce) {
   /** The shop as an assistant's token sees it: the same, except that placing may have to wait for a person. */
   const forAssistant = (page: string) => ({
     ...shop,
-    place: (user: User, id: string) => db.tx(async (q) => {
+    place: (user: User, anyCase: string) => db.tx(async (q) => {
+      const id = anyCase.toLowerCase();
       const askFirst = await lock(q, user);
-      const known = await find(q, user, id); // before the setting: a request that waits or was declined stays so
+      const known = await find(q, user, id, user.token!.id); // before the setting: a request that waits or was declined stays so
       if (known) return answer(q, user, known, page);
       const preview = await shop.checkConfirmation(q, user, id);
       await assertWithin(q, user.token!.id, user.token!, preview); // before a person is even asked, and also when they turned asking off

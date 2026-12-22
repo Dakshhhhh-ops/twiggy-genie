@@ -92,12 +92,12 @@ export function buildMcpServer(shop: ToolShop, user: User, options: { groups?: b
   server.registerTool('add_to_cart', {
     description: 'Add a dish, or change it with mode "set" ("make it two" is quantity 2, mode "set"; quantity 0 removes it). Refuses dishes that break the user\'s diet or allergens.',
     inputSchema: {
-      dish_id: z.string().describe('e.g. D0001'), quantity: z.number().int().min(0).max(50).default(1), mode: z.enum(['add', 'set']).default('add'),
-      replace_cart: z.boolean().default(false).describe('Empty the cart first. Only after the user agrees to switch restaurant.'),
+      dish_id: z.string().describe('e.g. D0001'), quantity: z.number().int().min(0).max(50).nullish().describe('1 when left out'), mode: z.enum(['add', 'set']).nullish().describe('"add" when left out'),
+      replace_cart: z.boolean().nullish().describe('Empty the cart first. Only after the user agrees to switch restaurant.'),
     },
     outputSchema: Cart.shape,
     annotations: { destructiveHint: false, openWorldHint: false },
-  }, (a) => reply(() => shop.addToCart(user, a.dish_id, a.quantity, a.mode, a.replace_cart)));
+  }, (a) => reply(() => shop.addToCart(user, a.dish_id, a.quantity ?? 1, a.mode ?? 'add', a.replace_cart ?? false)));
 
   server.registerTool('view_cart', { description: 'The current cart.', outputSchema: Cart.shape, annotations: read }, () => reply(() => shop.cart(user)));
 

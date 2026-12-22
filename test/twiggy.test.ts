@@ -194,7 +194,7 @@ test('sign up, log in and bad input', async () => {
 });
 
 const use = (name: string, args: object = {}): Partial<Reply> => ({ tool_calls: [{ id: 'c1', type: 'function', function: { name, arguments: JSON.stringify(args) } }] });
-async function say(token: string, message: string | { message: string; confirm_total?: number }, ...replies: Script[]) {
+async function say(token: string, message: string | { message: string; confirm_id?: string }, ...replies: Script[]) {
   script.splice(0, Infinity, ...replies);
   const body = await (await post('/api/chat', typeof message === 'string' ? { message } : message, token)).text();
   const events = body.split('\n').filter((l) => l.startsWith('data: ')).map((l) => JSON.parse(l.slice(6)));
@@ -426,37 +426,46 @@ test('Genie cannot be talked past an allergy, and asks twice above ₹2,000', as
   assert.match((await say(token, 'yes')).text, /Order placed/);
 });
 
-test('a yes orders only the total on the button, and a no is answered by code', async () => {
+test('a yes answers only the question its button belongs to, and a no is answered by code', async () => {
   const { token, call } = await mcp({});
   const preview = (quantity: number) => say(token, 'dosas', use('add_to_cart', { dish_id: 'D0001', quantity, mode: 'set' }), { content: 'Crisp.' });
-  const press = (confirm_total?: number, message = 'yes') => say(token, { message, confirm_total }, { content: 'Hm?' });
+  const press = (confirm_id?: string, message = 'yes') => say(token, { message, confirm_id }, { content: 'Hm?' });
   const open = async () => (await (await fetch(`${base}/api/chat`, { headers: { authorization: `Bearer ${token}` } })).json() as any).pending;
   await preview(1);
   const reloaded = await open();
   assert.deepEqual([reloaded.total, reloaded.again, reloaded.checks.length > 0], [343, false, true], 'a reloaded page can show the Yes button again');
-  const old = await press(999);
-  assert.match(old.text, /^The total on your screen was not the total of this order, so nothing was ordered\.\n\n1 x Mysore.*Reply yes/s);
+  // Another dish at the same price: the amount matches, the question does not.
+  const rice = pick((d) => d.restaurant_id === 'R001' && d.price === 343 && d.id !== 'D0001');
+  await call('add_to_cart', { dish_id: 'D0001', quantity: 0, mode: 'set' });
+  await say(token, rice.name, use('add_to_cart', { dish_id: rice.id }), { content: 'Nice.' });
+  assert.match((await press(reloaded.id)).text, /^Your screen showed another question, so nothing was ordered/);
+  await call('add_to_cart', { dish_id: rice.id, quantity: 0, mode: 'set' });
+  await preview(1);
+  const first = (await open()).id;
+  const old = await press('another');
+  assert.match(old.text, /^Your screen showed another question, so nothing was ordered\.\n\n1 x Mysore.*Reply yes/s);
   assert.equal(old.events.find((e) => e.type === 'preview').total, 343);
   assert.equal((await call('track_order')).error, 'not_found');
 
   let before = seen.length;
   assert.equal((await press(undefined, 'not yet')).text, 'Okay, nothing was ordered.');
   assert.equal(await open(), null, 'and no button once the question is answered');
-  assert.equal((await press(343)).text, 'That preview is no longer open, so nothing was ordered.');
+  assert.equal((await press(first)).text, 'That preview is no longer open, so nothing was ordered.');
   assert.equal(seen.length, before, 'no model call');
   assert.equal((await call('track_order')).error, 'not_found');
 
   // The second question above ₹2,000 has the same checks and the same guard.
   await preview(10);
-  const second = (await press(3430)).events.find((e) => e.type === 'preview');
+  const big = (await open()).id;
+  const second = (await press(big)).events.find((e) => e.type === 'preview');
   assert.deepEqual([second.again, second.total], [true, 3430]);
   assert.match(second.checks.join(' '), /above ₹2,000/);
-  assert.equal((await press(343)).events.find((e) => e.type === 'preview').again, true, 'still the second question');
-  assert.match((await press(3430)).text, /^Order placed/);
+  assert.equal((await press(big)).events.find((e) => e.type === 'preview').again, true, 'the same button twice answers one question');
+  assert.match((await press((await open()).id)).text, /^Order placed/);
 
   await preview(1);
   await call('add_to_cart', { dish_id: 'D0001', quantity: 3, mode: 'set' });
-  const changed = (await press(343)).text;
+  const changed = (await press((await open()).id)).text;
   assert.match(changed, /went from 1 to 3\.$/);
   assert.doesNotMatch(changed, /preview_order/, 'a person is not told about tools');
 });

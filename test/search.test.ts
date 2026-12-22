@@ -198,3 +198,27 @@ test('a menu in another city has no delivery time', async () => {
   assert.ok((await call('get_menu', { restaurant_id: away.id })).dishes.every((d: any) => d.eta_minutes === null && d.blocked_reason));
   assert.ok((await call('get_menu', { restaurant_id: here.id })).dishes.every((d: any) => d.eta_minutes > 0 && d.eta_minutes < 180));
 });
+
+test('a list of refused foods is refused whole, and common spellings and words find the dish', async () => {
+  const { call } = await client({ city: 'Hyderabad' });
+  const search = (query: string) => call('search_restaurants', { query, limit: 20 });
+  const never = async (query: string, ...foods: string[]) => {
+    const found = listed(await search(query));
+    assert.ok(found.length, query);
+    for (const d of found) assert.ok(!foods.some((f) => d.name.toLowerCase().includes(f)), `${query}: ${d.name}`);
+  };
+  await never('no chicken, fish or egg', 'chicken', 'fish', 'egg');
+  await never('no chicken & mutton', 'chicken', 'mutton');
+  await never('anything but chicken', 'chicken');
+  await never('chicken wala nahi', 'chicken');
+  await never('biryani with no chicken, egg or mutton', 'chicken', 'egg', 'mutton');
+  const biryani = sellers('Hyderabad', named('biryani')).length;
+  for (const q of ['biriyani', 'best rated biryani', 'biryani 300 rs', "can't wait for biryani", '2x biryani', 'no paneer, biryani please']) assert.equal((await search(q)).total_restaurants, biryani, q);
+  for (const d of listed(await search('300 ke andar biryani'))) assert.ok(d.price <= 300 && d.name.includes('Biryani'), d.name);
+  for (const d of listed(await search('jhinga curry'))) assert.match(d.name, /^Prawn Curry/);
+  assert.ok(listed(await search('veg or egg biryani')).length);
+  const none = await search('Spice House 7');
+  assert.deepEqual([none.total_restaurants, /no restaurant called "spice house 7"/.test(none.note)], [0, true], 'not quietly another Spice House');
+  const sweet = await (await client({ city: 'Bengaluru' })).call('search_restaurants', { query: 'something sweet' });
+  assert.ok(sweet.restaurants.length && sweet.restaurants.every((r: any) => r.cuisine === 'Desserts'));
+});
