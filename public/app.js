@@ -197,7 +197,8 @@ const attempt = async (run, where) => {
   try { await run(); } catch (err) { where.querySelector('.bad')?.remove(); where.append(el('p', { className: 'bad', textContent: err.message })); }
 };
 
-async function send(text) {
+/** `confirm_total` is the total printed on the Yes button that was tapped, so the server never orders something this page did not show. */
+async function send(text, confirm_total) {
   if (busy || !text.trim()) return;
   busy = mayConfirm = true;
   if (heard) $('message').value = '';
@@ -215,7 +216,7 @@ async function send(text) {
   let reply = null, preview = null, arrived = false, finished = false, tableCode = null;
   const down = () => { $('log').scrollTop = $('log').scrollHeight; };
   try {
-    const res = await api('/api/chat', { method: 'POST', body: { message: text } });
+    const res = await api('/api/chat', { method: 'POST', body: { message: text, confirm_total } });
     arrived = true;
     for await (const e of events(res)) {
       if (e.type === 'text') { reply ??= bubble('assistant', ''); reply.textContent += e.delta; }
@@ -250,8 +251,8 @@ async function send(text) {
   else trace.remove();
   if (preview) {
     $('log').append(el('div', { className: 'confirm' }, checkList(preview.checks), el('div', { className: 'actions' },
-      el('button', { className: 'primary', textContent: `Yes, order for ₹${preview.total}`, onclick: () => send('yes') }),
-      el('button', { textContent: 'Not yet', onclick: (e) => { e.target.closest('.confirm').remove(); $('message').focus(); } }))));
+      el('button', { className: 'primary', textContent: `Yes, order for ₹${preview.total}`, onclick: () => send('yes', preview.total) }),
+      el('button', { textContent: 'Not yet', onclick: () => send('not yet') }))));
   }
   if (tableCode) $('log').append(el('a', { className: 'open-table', href: `table.html#${tableCode}`, textContent: 'Open the table and share it' }));
   if (reply && finished) $('log').append(saveOffer());
@@ -322,7 +323,14 @@ $('read-aloud').addEventListener('change', (e) => { if (e.target.checked) speak(
 
 // Cart
 
+let cartShown = '';
 function showCart(cart) {
+  const items = JSON.stringify(cart.items), question = document.querySelector('.confirm');
+  if (question && items !== cartShown) { // that Yes was for another cart
+    question.remove();
+    bubble('assistant', 'Cart changed. Review it again.');
+  }
+  cartShown = items;
   if (!cart.items.length) return $('cart').replaceChildren(el('h2', { textContent: 'Your cart is empty' }), el('p', { textContent: 'Dishes Genie picks will show up here.' }));
   const change = (button, item, quantity) => {
     if (busy) return;

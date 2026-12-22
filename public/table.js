@@ -72,7 +72,7 @@ const review = attempt(async () => {
 const place = attempt(async () => {
   const r = await (await api('/api/orders', { method: 'POST', body: { confirmation_id: asking.id } })).json();
   if (r.status !== 'NEEDS_SECOND_CONFIRMATION') return show(await (await api(url)).json());
-  asking = { id: r.confirmation_id, total: r.total, text: `Please check once more. ${r.reasons.join(' ')}` };
+  asking = { ...asking, id: r.confirmation_id, total: r.total, text: `Please check once more. ${r.reasons.join(' ')}` };
   show(shown);
 });
 const remove = (button, id) => once(button, async () => {
