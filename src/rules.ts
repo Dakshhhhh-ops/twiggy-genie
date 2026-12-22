@@ -103,6 +103,13 @@ const AVOIDS = [
 
 // An allergy is too serious for sentence patterns: "allergic to fish and peanuts" must not lose the peanuts because fish is unknown.
 // So first the clear denials go, then every allergen in a sentence about an allergy counts, except foods the user plainly wants.
+/** What a food is made of, read only when the message is about an allergy: "no paneer" is a taste, "allergic to paneer" is dairy. */
+const MADE_OF: [food: Allergen, names: string][] = [
+  ['dairy', 'paneer|cheese|curd|dahi|ghee|makhan|malai|cream|yogh?urt|whey|(?<!peanut )butter|पनीर|दही|घी|मक्खन|मलाई'],
+  ['gluten', 'bread|roti|naan|suji|rava'], ['soy', 'tofu'], ['egg', 'omelett?e|mayo(?:nnaise)?'],
+  ['shellfish', 'seafood|squid|oysters?|shell fish|सीफूड'],
+];
+const NO_ALLERGY = /\b(?:no|not|(?:don't|dont|do not) have(?: an?| any)?)(?: known| really| actually| an?)? allergy\b/;
 const EXCEPT = /\b(?:no|not) allergy (?:to (?:anything|any \w+) )?(?:else )?(?:except|other than|apart from|besides|but)(?: for| to)? (?=@)/g;
 const DENIED = new RegExp([
   `\\b(?:no|not|(?:don't|dont|do not) have(?: an?| any)?)(?: known)? @\\w+ allergy\\b`,
@@ -113,33 +120,55 @@ const DENIED = new RegExp([
 const ABOUT_ALLERGY = /\ballergy\b|\bmakes? me(?:in)? (?:\w+ )?(?:sick|ill|unwell)\b|\banaphyla|\b(?:can|could|will|would|might|may) (?:\w+ )?kill me(?:in)?\b|\b(?:deadly|dangerous|fatal|harmful|bad) (?:for|to) (?:me(?:in)?|us)\b|\breact(?:s|ions?)?\b|\bsensitive to\b|\b(?:hospital|epipen|hives|rash|shock)\b|\bthroat (?:closes|swells)\b|\bupsets? my stomach\b|\bjaan ja sakti\b/;
 const WANTED = /\b(?:love|can (?:eat|have)) (?:some |an? |the )?@\w+|@\w+ (?:is |are |hai )?(?:fine|ok|okay|chalega)\b|@\w+ (?:fried )?(?:biryani|curry|rice|rolls?|fry|masala|noodles|manchurian|thali|paratha|upma|dosa|salad|chaat|brownie|cake|chikki|custard|tikka|bowl)\b/g;
 
+/** The person clearly asks for the food: "I want eggs", "prawns please", "anda chahiye". Used only to decide whether to ask. */
+const WISH = /\b(?:love|like|want|craving|need|get|give|bring|order|add|extra)(?: to (?:eat|have|try))? (?:(?:some|an?|the|me(?:in)?|us|\d+|boiled|fried|more) )*@\w+|@\w+ (?:bhi )?(?:please|chahiye|kar do|dalna|wala \w+)\b/g;
+/** With one of these beside it, even a dish name is not a clear wish: "don't give me peanut chikki". */
+const REJECTS = /\b(?:nahi|mat|never|\w+n't|dont|cant|wont|cannot|(?:do|did|can|could|should|would|will|must) not|no more|without|bina|avoid|stop|die|kill\w*|poison\w*|ill|sick|mar)\b/;
+
 const HINDI_BUDGET = /(?<![\d:.,])(\d[\d,]{2,}|\d+(?=\s*rs)|(?<=₹\s*)\d+)\s*(?:rs\.?\s*)?(?:ke (?:andar|under|neeche|niche)|se (?:kam|neeche|niche|zyada (?:nahi|mat|na))|tak|max(?:imum)?|or less|ka budget|(?<=rs\.? )mein)(?!\w)/;
 const BUDGET = /(?<!\b(?:ke|not) )\b(?:under|below|within|less than|cheaper than|(?:not|no) more than|at most|up ?to|max(?:imum)?|budget(?: is| of| hai)?(?: around| about)?)\s*(?:₹|rs\.?|inr)?\s*(\d[\d,]+)(?![\d,]|\s*(?:min|km|star|hour|ghant|k?cal|g\b|gram|dish|item|plate|piece|people|person))/;
 const VEG = /\b(?:i am|i'm|im|we are|we're)\s+(?:(?:an?|all|both|pure|strict|strictly|totally)\s+)*veg(?:etarians?)?\b|\b(?:eat|want|need|have) only (?:pure )?veg(?:etarian)?\b|\bveg(?:etarian)? (?:food )?only\b|(?<!\b(?:not|don't|dont) )\bonly (?:eat|want|have|take) (?:pure )?veg(?:etarian)?\b|\bonly (?:pure )?veg(?:etarian)? (?:food )?for (?:me(?:in)?|us)\b|^(?:only |pure )?veg(?:etarian)?(?: food)?(?: please)?[.!]?$|\b(?:no|without|avoid|(?:don't|dont|do not|can't|cant|cannot|never) (?:eat|have|want)) (?:any )?nonveg\b|(?<!\bnot (?:an? )?)\bvegan\b|\bveg(?:etarian)? hoon\b|\bhum(?: log| sab)? (?:pure |shuddh )?veg(?:etarian)? hai\b|\bveg(?:etarian)? (?:hi )?khata\b(?! ho\b)|\bnonveg (?:bilkul |bhi )?nahi (?:khata|chahiye|chalega)\b/;
 
 /** Limits a user states in chat, in English or Hinglish. They add to the profile and can never loosen its diet or allergens. */
-export interface Limits { allergens: Allergen[]; diet?: Diet; budget?: number }
+export interface Limits {
+  allergens: Allergen[]; diet?: Diet; budget?: number;
+  wanted?: Allergen[]; // foods the user was asked about and said they want, so they are not asked again
+}
+
+/** "no @milk or @tree_nuts": every food we label gets an @, and clear denials ("not allergic to nuts") are taken out. */
+const mark = (text: string) => text.replace(KNOWN_WORD, (w) => `@${w.replace(/[ -]/g, '_')}`).replace(EXCEPT, 'allergy to ').replace(DENIED, ' ');
+const marked = (text: string) => parseAllergens(text.match(/(?<=@)\w+/g) ?? []);
 
 export function statedLimits(text: string, before: Limits): Limits {
   const t = plain(text);
   const found = new Set(before.allergens);
   const s = t.replace(/\s*[/+]\s*/g, ' or ');
-  // Someone allergic to paneer is allergic to dairy; someone who says "no paneer" only dislikes paneer.
-  const foods = ABOUT_ALLERGY.test(t)
-    ? s.replace(whole('paneer|cheese|curd|dahi|ghee|makhan|malai|(?<!peanut )butter|पनीर|दही|घी|मक्खन|मलाई'), 'dairy').replace(whole('seafood|सीफूड'), 'shellfish') : s;
-  const marked = foods.replace(KNOWN_WORD, (w) => `@${w.replace(/[ -]/g, '_')}`) // "no @milk or @tree_nuts"
-    .replace(EXCEPT, 'allergy to ').replace(DENIED, ' ');
-  for (const pattern of AVOIDS) for (const [phrase] of marked.matchAll(pattern))
-    parseAllergens(phrase.match(/(?<=@)\w+/g)!).forEach((a) => found.add(a));
-  for (const sentence of marked.split(/[.!?;]+/)) if (ABOUT_ALLERGY.test(sentence))
-    parseAllergens(sentence.replace(WANTED, ' ').match(/(?<=@)\w+/g) ?? []).forEach((a) => found.add(a));
+  const foods = mark(ABOUT_ALLERGY.test(t) ? MADE_OF.reduce((out, [food, names]) => out.replace(whole(names), food), s) : s);
+  for (const pattern of AVOIDS) for (const [phrase] of foods.matchAll(pattern)) marked(phrase).forEach((a) => found.add(a));
+  const sentences = foods.split(/[.!?;]+/).map((x) => ({ about: ABOUT_ALLERGY.test(x), denied: NO_ALLERGY.test(x), named: marked(x.replace(WANTED, ' ')) }));
+  // "Does it have peanuts? I'm allergic." names the food one sentence earlier.
+  sentences.forEach(({ about, denied, named }, i) => {
+    if (about) (named.length || denied ? named : sentences[i - 1]?.named ?? []).forEach((a) => found.add(a));
+  });
   if (/(?<!\bnot (?:an? )?)\bvegan\b/.test(t)) found.add('dairy');
   const diet = /(?<!\bnot (?:a )?)\bjain\b(?! nahi)/.test(t) ? 'jain' : VEG.test(t) ? 'veg' : undefined;
   const sums = t.replace(/(\d+(?:\.\d+)?)\s?k\b/g, (_, n) => `${Math.round(n * 1000)}`); // under 1.5k
   const money = HINDI_BUDGET.exec(sums) ?? BUDGET.exec(sums);
   return {
-    allergens: [...found],
+    ...before, allergens: [...found],
     diet: before.diet === 'jain' ? 'jain' : diet ?? before.diet,
     budget: money ? Number(money[1].replaceAll(',', '')) : before.budget,
   };
+}
+
+/** Every food we label that a message names, whatever it says about it. */
+export const foodsNamed = (text: string) => marked(mark(plain(text)));
+
+/**
+ * The foods a message names without a clear wish for them. No parser understands every way of saying "peanuts are poison to me",
+ * so when such a food is not in `settled` (a limit we already have, or an earlier answer), the agent asks instead of guessing.
+ */
+export function unclearFoods(text: string, settled: string[]): Allergen[] {
+  const parts = mark(plain(text)).split(/[.!?;,]+|\bbut\b/).map((part) => (REJECTS.test(part) ? part : part.replace(WANTED, ' ').replace(WISH, ' ')));
+  return marked(parts.join('.')).filter((a) => !settled.includes(a));
 }

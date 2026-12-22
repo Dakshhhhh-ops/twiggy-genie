@@ -16,11 +16,11 @@ const HINGLISH: [word: string, spellings: string][] = [
   ['vegetarian', 'sha+kaha+ri|शाकाहारी|वेजिटेरियन'], ['nonveg', 'non[ -]?veg(?:etarian)?|ma+nsaha+ri|ma+ns|maas|meat|मांसाहारी|मांस|नॉनवेज|नॉन वेज|मीट'],
   ['veg', 'वेज'], ['jain', 'जैन'],
   ['allergy', 'allerg(?:ic|ies)|all?[ea]r[gj](?:y|i|ic)|intoleran(?:t|ce)|एलर्जी|एलर्जिक|अलर्जी'], ['problem', 'dikkat|pareshani|दिक्कत|परेशानी|प्रॉब्लम'],
-  ['peanut', 'm(?:oo|u)[nm]?g?[ -]?(?:ph|f)al+(?:i|ee|y|iya+n?|iyon)|मू[ं]?गफली|मुंगफली|मूंगफलियां|मूंगफलियों|पीनट|पीनट्स'],
-  ['egg', 'and[ae]y?|an?ndon|अंडा|अंडे|अंडों|अण्डा|अण्डे|एग'], ['egg free', 'eggless|एगलेस'],
-  ['milk', 'doo?dh|dudh|दूध|मिल्क|dairy products?|डेयरी|लैक्टोज'],
+  ['peanut', 'm(?:oo|u)[nm]?g?[ -]?(?:ph|f)al+(?:i|ee|y|iya+n?|iyon)|singdana|penuts?|मू[ं]?गफली|मुंगफली|मूंगफलियां|मूंगफलियों|पीनट|पीनट्स'],
+  ['egg', 'and[ae]y?|an?ndon|अंडा|अंडे|अंडों|अण्डा|अण्डे|अण्डों|एग'], ['egg free', 'eggless|एगलेस'],
+  ['milk', 'doo?dh|dudh|दूध|मिल्क|dairy products?|डेयरी|डेरी|लैक्टोज'],
   ['gluten', 'ge+hun?|gehoo|maida|atta|गेहूं|मैदा|आटा|ग्लूटेन'],
-  ['tree nut', 'ka+ju|bada+m|akhrot|pista|mewa|dry ?fruits?|walnuts?|pistachios?|hazelnuts?|pecans?|cashews|almonds|काजू|बादाम|अखरोट|पिस्ता'],
+  ['tree nut', 'ka+ju|bada+m|akhrot|pista|mewa|dry ?fruits?|walnuts?|pistachios?|hazelnuts?|pecans?|cashews|almonds|काजू|बादाम|अखरोट|पिस्ता|मेवा|मेवे'],
   ['nuts', 'नट्स'], ['soy', 'soya ?beans?|soybeans?|सोया|सोयाबीन'], ['shellfish', 'jh[ie]+ng[ae]|kekd[ae]|lobster|झींगा|झींगे|केकड़ा|केकडा|प्रॉन'],
 ];
 const NUMBERS: [n: number, spellings: string][] = [

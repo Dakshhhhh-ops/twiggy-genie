@@ -1,15 +1,16 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { after, test } from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { createApp } from '../src/app.ts';
-import { isYes, mustSearch, wantsCancel } from '../src/agent.ts';
+import { foodAnswer, isYes, mustSearch, wantsCancel } from '../src/agent.ts';
 import { whatChanged } from '../src/commerce.ts';
 import { openDb } from '../src/db.ts';
 import type { ChatMessage, Llm, Reply, Tool } from '../src/llm.ts';
-import { blockedReason, orderStatus, parseAllergens, statedLimits, type Dish } from '../src/rules.ts';
+import { blockedReason, orderStatus, parseAllergens, statedLimits, unclearFoods, type Dish } from '../src/rules.ts';
 
 const db = await openDb();
 const script: Partial<Reply>[] = []; // what the fake model says next
@@ -252,6 +253,57 @@ test('an allergy is never lost because of the words around it', () => {
     ["I don't have a nut allergy", ''], ['I have no nut allergy', ''], ['no allergies', ''], ["I'm not really allergic to nuts", ''], ['allergic to peanuts, get me egg biryani', 'peanut'], ["allergic to fish and peanuts but I love egg", 'peanut'],
     ['no thanks, egg biryani', ''], ['no problem and egg curry please', ''],
   ]) assert.equal(avoid(t), want, t);
+});
+
+const unclear = (text: string, profile: string[] = []) => unclearFoods(text, [...profile, ...statedLimits(text, { allergens: [] }).allergens]).sort().join();
+
+test('a food that is neither a clear limit nor a clear wish is asked about', () => {
+  for (const [t, want] of [
+    ['peanuts are poison to me', 'peanut'], ['I will die if I eat peanuts', 'peanut'], ['peanuts could kill my son', 'peanut'], ["I shouldn't eat peanuts", 'peanut'], ["I won't eat eggs", 'egg'], ['i get sick from milk', 'dairy'],
+    ['peanut allrgy', 'peanut'], ['remove peanuts', 'peanut'], ["don't give me eggs", 'egg'], ['moongfali se main mar jaunga', 'peanut'], ['anda hata do', 'egg'], ['मूंगफली से मेरी जान जा सकती है', 'peanut'], ['I am allergic. Peanuts.', 'peanut'],
+    ['give me prawn curry but peanuts are bad news', 'peanut'], ['does it have egg or milk', 'dairy,egg'],
+    ['egg biryani', ''], ['peanut chikki', ''], ['egg fried rice please', ''], ['I want prawn curry', ''], ['I love eggs', ''], ['egg is fine', ''], ['prawns please', ''], ['anda chahiye', ''], ['doodh wali chai', ''],
+    ['no peanuts', ''], ['paneer butter masala', ''], ['allergic to fish and peanuts but I love egg', ''], ['not allergic to nuts', ''],
+  ]) assert.equal(unclear(t), want, t);
+  for (const { text, profile } of JSON.parse(readFileSync('data/intents.json', 'utf8')))
+    for (const known of [profile.allergens, []]) assert.equal(unclear(text, known), '', `no sample request is held up: ${text}`);
+});
+
+test('an allergy in the next sentence, or to something made of the food, is a limit', () => {
+  for (const [t, want] of [
+    ["Lemon rice please. Does it have peanuts? I'm allergic.", 'peanut'], ['Does it have peanuts? I am not allergic.', ''], ['Something with egg. No allergies.', ''], ["egg biryani please. I'm allergic to fish", ''],
+    ['allergic to bread', 'gluten'], ['omelette gives me hives', 'egg'], ['allergic to shell fish', 'shellfish'], ['singdana se allergy hai', 'peanut'], ['मुझे अण्डों से एलर्जी है', 'egg'], ['butter roti please', ''],
+  ]) assert.equal(statedLimits(t, { allergens: [] }).allergens.join(), want, t);
+});
+
+test('the answer about a food is read by code', () => {
+  for (const t of ['keep it out', 'Keep peanut out please', "I don't want it", 'yes', 'no', 'avoid it', 'I am allergic', 'nahi chahiye', 'haan']) assert.equal(foodAnswer(t, 'peanut'), 'avoid', t);
+  for (const t of ['I want it', 'I want peanuts', "it's fine", "don't keep it out", 'I am not allergic', 'chahiye']) assert.equal(foodAnswer(t, 'peanut'), 'want', t);
+  for (const t of ['I want a dosa instead', 'where is my order', 'no, get me a dosa', 'what is it?']) assert.equal(foodAnswer(t, 'peanut'), null, t);
+});
+
+test('Genie asks about an unclear food before the model runs, then goes on with the request', async () => {
+  const rice = pick((d) => d.name.startsWith('Lemon Rice')), add = use('add_to_cart', { dish_id: rice.id });
+  const ask = 'peanuts are poison to me, get me lemon rice';
+  const out = await mcp({}), before = seen.length;
+  assert.equal((await say(out.token, ask, add)).text, 'You mentioned peanut. Should I keep peanut out of this chat\'s orders, or do you want it? Reply "keep it out" or "I want it".');
+  assert.equal(seen.length, before, 'the model was not called');
+  const kept = await say(out.token, 'keep it out', add, { content: 'It has peanut. Idli instead?' });
+  assert.ok(kept.events.some((e) => e.type === 'tool_result' && !e.ok), 'blocked');
+  assert.deepEqual(kept.cart.items, []);
+  assert.ok(seen.at(-1)!.messages.some((m) => m.role === 'system' && m.content.includes(ask)), 'the model goes on with the first request');
+
+  const want = await mcp({});
+  await say(want.token, 'does the lemon rice have peanuts?');
+  assert.match((await say(want.token, 'I want it', add, { content: 'Tangy.' })).text, /Contains .*peanut/);
+  assert.equal((await say(want.token, 'how many peanuts are in it?', { content: 'A few.' })).text, 'A few.', 'not asked twice in one chat');
+
+  const other = await mcp({});
+  await say(other.token, 'does it have egg or milk?');
+  assert.equal((await say(other.token, 'where is Pune?', { content: 'In Maharashtra.' })).text, 'In Maharashtra.');
+  assert.equal((await say(other.token, 'keep it out', { content: 'Keep what out?' })).text, 'Keep what out?', 'only the next message is an answer');
+  const profile = await mcp({ allergens: ['peanut'] });
+  assert.equal((await say(profile.token, 'does it have peanuts?', { content: 'Yes, so I left it out.' })).text, 'Yes, so I left it out.', 'already kept out by the profile');
 });
 
 test('the preview names allergens, and overlapping messages keep the limit', async () => {

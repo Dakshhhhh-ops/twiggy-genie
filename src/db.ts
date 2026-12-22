@@ -53,6 +53,8 @@ CREATE TABLE IF NOT EXISTS hits (key text PRIMARY KEY, n int NOT NULL, resets_at
 ALTER TABLE tokens ADD COLUMN IF NOT EXISTS max_day int, ADD COLUMN IF NOT EXISTS restaurants jsonb;
 -- The assistant that placed an order, so its spending in a day adds up and it can cancel only its own orders.
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS token_id uuid;
+-- The question the next chat message may answer: an order or a food. It replaces "pending", which held only a confirmation id.
+ALTER TABLE chats ADD COLUMN IF NOT EXISTS waiting jsonb;
 CREATE INDEX IF NOT EXISTS orders_by_user ON orders (user_id, placed_at DESC);
 CREATE INDEX IF NOT EXISTS approvals_by_user ON approvals (user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS confirmations_by_user ON confirmations (user_id);

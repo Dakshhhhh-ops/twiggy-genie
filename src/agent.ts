@@ -7,10 +7,14 @@ import { wantsIdeas, type createIdeas } from './ideas.ts';
 import type { ChatMessage, Llm } from './llm.ts';
 import { buildMcpServer } from './mcp.ts';
 import { plain } from './hinglish.ts';
-import { statedLimits, type Limits } from './rules.ts';
+import { foodsNamed, statedLimits, unclearFoods, type Allergen, type Limits } from './rules.ts';
 
 export type Emit = (event: { type: string; [k: string]: unknown }) => void;
-interface Chat { messages: ChatMessage[]; pending: string | null; limits: Limits }
+/** The question code asked last. Only the very next message can answer it, and code reads that answer. */
+type Waiting =
+  | { for: 'order'; confirmation_id: string }
+  | { for: 'food'; foods: Allergen[]; message: string }; // message: the request to go on with after the answer
+interface Chat { messages: ChatMessage[]; waiting: Waiting | null; limits: Limits }
 
 const MAX_STEPS = 6;
 const PROMPT = `You are Genie, the ordering assistant of Twiggy, an Indian food delivery app. Use the tools; never invent dishes, prices or ids. Only name a dish as available or as an alternative if a search in this chat returned it.
@@ -39,6 +43,18 @@ export function isYes(text: string) {
   const said = plain(text), rest = said.replace(YES, ' ');
   return rest !== said && /^[\s,.!👍🙏-]*$/u.test(rest.replace(POLITE, ' '));
 }
+
+/** The answer to "keep it out, or do you want it?". Null when the message is about something else. */
+export function foodAnswer(text: string, food: Allergen): 'avoid' | 'want' | null {
+  if (foodsNamed(text).includes(food) && !unclearFoods(text, []).includes(food)) return 'want'; // "I want peanut"
+  const said = plain(text).trim();
+  if (/\b(?:don't|dont|do not|no need to) (?:keep|leave|avoid|remove)\b|\b(?:no|not) allergy\b/.test(said)) return 'want';
+  if (/\b(?:keep|leave|take) (?:\w+ ){0,3}(?:out|away|off)\b|\b(?:avoid|remove|exclude|skip|without|don't want|dont want|do not want) (?:it|them|that|this|both)\b|^(?:avoid|remove|exclude|skip)\b|\ballergy\b/.test(said)) return 'avoid';
+  if (isYes(text) || /^(?:no|nahi|mat)(?: (?:thanks|thank you|please|chahiye|kar do))?[.!]?$/.test(said)) return 'avoid'; // a bare yes or no could mean either, so the safe one
+  if (/\b(?:want|love|like|include|keep|add) (?:it|them|that|this|both)\b|\b(?:it|that|they|them)(?:'s| is| are|'re)? (?:fine|ok|okay)\b|^(?:want|chahiye)[.!]?$/.test(said)) return 'want';
+  return null;
+}
+const list = (words: string[]) => words.join(' and ').replaceAll('_', ' ');
 
 /** "Jain food, gluten free" says enough to search, so the model may not answer it with a question. */
 export function mustSearch(text: string) {
@@ -107,19 +123,19 @@ function forModel(name: string, data: any): string {
 
 export function createAgent(db: Db, shop: Commerce, llm: Llm, ideas: ReturnType<typeof createIdeas>) {
   async function load(userId: string): Promise<Chat> {
-    const { rows } = await db.query('SELECT messages, pending, limits FROM chats WHERE user_id=$1', [userId]);
-    return rows[0] ?? { messages: [], pending: null, limits: { allergens: [] } };
+    const { rows } = await db.query('SELECT messages, waiting, limits FROM chats WHERE user_id=$1', [userId]);
+    return rows[0] ?? { messages: [], waiting: null, limits: { allergens: [] } };
   }
   const save = (userId: string, c: Chat) => db.query(
-    `INSERT INTO chats (user_id, messages, pending, limits) VALUES ($1,$2::text::jsonb,$3,$4::text::jsonb)
-     ON CONFLICT (user_id) DO UPDATE SET messages=excluded.messages, pending=excluded.pending`,
-    [userId, JSON.stringify(c.messages), c.pending, JSON.stringify(c.limits)]);
+    `INSERT INTO chats (user_id, messages, waiting, limits) VALUES ($1,$2::text::jsonb,$3::text::jsonb,$4::text::jsonb)
+     ON CONFLICT (user_id) DO UPDATE SET messages=excluded.messages, waiting=excluded.waiting`,
+    [userId, JSON.stringify(c.messages), JSON.stringify(c.waiting), JSON.stringify(c.limits)]);
 
   /** Saved before the model runs and under a lock, so two messages sent together cannot lose an allergy. */
-  const addLimits = (userId: string, text: string) => db.tx(async (q) => {
+  const changeLimits = (userId: string, change: (now: Limits) => Limits) => db.tx(async (q) => {
     await q.query('SELECT id FROM users WHERE id=$1 FOR UPDATE', [userId]);
     const { rows } = await q.query('SELECT limits FROM chats WHERE user_id=$1', [userId]);
-    const limits = statedLimits(text, rows[0]?.limits ?? { allergens: [] });
+    const limits = change(rows[0]?.limits ?? { allergens: [] });
     await q.query(`INSERT INTO chats (user_id, messages, limits) VALUES ($1, '[]', $2::text::jsonb) ON CONFLICT (user_id) DO UPDATE SET limits=excluded.limits`, [userId, JSON.stringify(limits)]);
     return limits;
   });
@@ -135,8 +151,23 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm, ideas: ReturnType<
     const chat = await load(account.id);
     text = text.replaceAll('\0', '');
     // Limits stated in the chat ("no peanuts", "I'm vegetarian", "under 300") join the profile and are enforced in code.
-    chat.limits = await addLimits(account.id, text);
-    const user: User = { ...account, limits: chat.limits };
+    let limits = await changeLimits(account.id, (now) => statedLimits(text, now));
+
+    const waiting = chat.waiting;
+    chat.waiting = null; // A question is answered by the very next message only.
+    let request = text; // what the user wants done now
+    if (waiting?.for === 'food') {
+      const open = waiting.foods.filter((f) => !limits.allergens.includes(f)); // "no peanuts" was already read as a limit
+      const answers = open.map((food) => ({ food, answer: foodAnswer(text, food) }));
+      if (answers.every((a) => a.answer)) {
+        const said = (answer: string) => answers.filter((a) => a.answer === answer).map((a) => a.food);
+        limits = await changeLimits(account.id, (now) => ({ ...now, allergens: [...now.allergens, ...said('avoid')], wanted: [...(now.wanted ?? []), ...said('want')] }));
+        request = waiting.message;
+      }
+    }
+    chat.limits = limits;
+    const user: User = { ...account, limits };
+    const unclear = unclearFoods(text, [...user.allergens, ...limits.allergens, ...(limits.wanted ?? [])]);
 
     // Genie is an ordinary MCP client of the same server that other assistants use.
     const mcp = new Client({ name: 'genie', version: '1.0.0' });
@@ -155,10 +186,9 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm, ideas: ReturnType<
     };
 
     chat.messages.push({ role: 'user', content: text });
-    const pending = chat.pending;
-    chat.pending = null; // A confirmation answers the very next message only.
     try {
-      if (pending && isYes(text)) await order(pending);
+      if (waiting?.for === 'order' && isYes(text)) await order(waiting.confirmation_id);
+      else if (unclear.length) askAboutFood();
       else await think();
     } finally {
       chat.messages = trim(chat.messages);
@@ -167,13 +197,20 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm, ideas: ReturnType<
       await mcp.close();
     }
 
+    /** A food named without a clear wish may be an allergy we cannot read, so the model does not run until the user has answered. */
+    function askAboutFood() {
+      chat.waiting = { for: 'food', foods: unclear, message: request };
+      const it = unclear.length > 1 ? 'them' : 'it', foods = list(unclear);
+      say(`You mentioned ${foods}. Should I keep ${foods} out of this chat's orders, or do you want ${it}? Reply "keep ${it} out" or "I want ${it}".`);
+    }
+
     /** The user's yes is handled here, by code. The model has no way to place an order. */
     async function order(confirmation_id: string) {
       const { ok, data, raw } = await call('place_order', { confirmation_id });
       // What changed at a table names the guests, so the model reads only that it changed.
       if (!ok) return say(`I could not place the order. ${readError(raw)}`, ...(raw.includes('"cart_changed"') ? ['I could not place the order. It changed after the preview.'] : []));
       if (data.status === 'NEEDS_SECOND_CONFIRMATION') {
-        chat.pending = data.confirmation_id;
+        chat.waiting = { for: 'order', confirmation_id: data.confirmation_id };
         emit({ type: 'preview', total: data.total, again: true });
         return say(`Please check once more. ${data.reasons.join(' ')} Reply yes again to place it.`);
       }
@@ -182,15 +219,15 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm, ideas: ReturnType<
     }
 
     async function think() {
-      const tools = (await mcp.listTools()).tools.filter((t) => t.name !== 'place_order' && (t.name !== 'cancel_order' || wantsCancel(text)) && (!GROUP_TOOLS.includes(t.name) || aboutGroup(text)))
+      const tools = (await mcp.listTools()).tools.filter((t) => t.name !== 'place_order' && (t.name !== 'cancel_order' || wantsCancel(request)) && (!GROUP_TOOLS.includes(t.name) || aboutGroup(request)))
         .map((t) => ({ type: 'function' as const, function: { name: t.name, description: t.description ?? '', parameters: t.inputSchema } }));
       // Built once per turn: a cart refreshed halfway makes the model think its own additions were already there.
-      const system = [aboutGroup(text) ? `${PROMPT}\n\n${GROUP_PROMPT}` : PROMPT, await context(user, text)].map((content) => ({ role: 'system' as const, content }));
+      const system = [aboutGroup(request) ? `${PROMPT}\n\n${GROUP_PROMPT}` : PROMPT, await context(user, request), ...(request === text ? [] : [`The user has just answered a question from the app about a food. Now do what they asked before it: "${request}"`])].map((content) => ({ role: 'system' as const, content }));
       let preview: any = null;
       let informed = false; // a tool reported on a real order in this turn, so the model may talk about it
       let changed = false; // the cart was changed in this turn and has something in it
       for (let step = 0; step < MAX_STEPS; step++) {
-        const reply = await llm([...system, ...chat.messages.map((m) => ('shown' in m ? { role: m.role, content: m.content } : m))], tools, sentenceStream(emit, () => informed), { mustUseTool: step === 0 && mustSearch(text) });
+        const reply = await llm([...system, ...chat.messages.map((m) => ('shown' in m ? { role: m.role, content: m.content } : m))], tools, sentenceStream(emit, () => informed), { mustUseTool: step === 0 && mustSearch(request) });
         if (!reply.tool_calls?.length) {
           if (changed && !preview) preview = await previewed(); // A changed cart always ends in a preview.
           const said = sentences(reply.content), invented = !informed && said.some(claims);
@@ -226,7 +263,7 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm, ideas: ReturnType<
 
     /** Fixed wording from real numbers, once for the person and once for the model. The model's own questions and copies of this summary are dropped, so "yes" can only mean this. */
     function askForYes(modelText: string, p: any) {
-      chat.pending = p.confirmation_id;
+      chat.waiting = { for: 'order', confirmation_id: p.confirmation_id };
       emit({ type: 'preview', total: p.total, again: false, checks: p.checks ?? [] });
       const kept = sentences(modelText).filter((s) => !/\?|₹|\brs\b|\breply\b|\bconfirm|\blet me know\b|^note:/i.test(s) && !s.includes(p.restaurant_name)).join(' ').trim();
       const text = (who: (i: any, n: number) => string) => `${kept ? `${kept}\n\n` : ''}${p.items.map((i: any, n: number) => `${i.for ? `${who(i, n)}: ` : `${i.quantity} x `}${i.name}`).join(', ')} from ${p.restaurant_name}, ₹${p.total}, about ${p.eta_minutes} minutes, to ${p.address}. ${p.allergens.length ? `Contains ${p.allergens.join(', ').replace('_', ' ')}` : 'It has none of the allergens we track'}.${p.will_ask_twice_because.map((r: string) => ` Note: ${r}`).join('')} Reply yes to place this order.`;
