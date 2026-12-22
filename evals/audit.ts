@@ -2,7 +2,7 @@
 // It is applied to a fresh temporary copy of the project, never to these files, then the unit tests and the trap tasks run on that copy.
 // A break that no suite notices SURVIVED: either a test is missing, or the code it breaks is a second layer behind another check.
 // The list is picked by hand: it covers the rules we thought of, so "all caught" is not a measure of all possible bugs.
-//   npm run audit           every break (about 8 minutes)
+//   npm run audit           every break (10 minutes or more)
 //   npm run audit -- 1,5    just these
 import { spawn } from 'node:child_process';
 import { cpSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -33,14 +33,21 @@ export const BREAKS: Break[] = [
   ['the group order skips its own allergen check', 'src/table.ts', 'no = blockedReason(dish, who.diet, who.allergens)', 'no = blockedReason(dish, who.diet, [])'],
   ['an assistant\'s spending limit is ignored', 'src/approvals.ts', 'await assertWithin(q, user.token!.id, user.token!, preview);', ''],
   ['a "keep it away" answer is ignored', 'src/solve.ts', '!!who.avoid?.some(', 'false && !!who.avoid?.some('],
-  ['a saved chat keeps the address and email', 'src/golden.ts', 'for (const known of [user.address, user.email])', 'for (const known of [] as string[])'],
+  ['a saved chat keeps the address and email', 'src/golden.ts', 'const out = pattern ? text', 'const out = false ? text'],
   ['a stale table preview still orders', 'src/table.ts', 'JSON.stringify({ table: t.code, people, items, total: best.total,', 'JSON.stringify({ table: t.code,'],
+  ['a saved chat keeps its exact time', 'src/golden.ts', "date_trunc('day', now())", 'now()'],
+  ['the model is offered place_order', 'src/agent.ts', "t.name !== 'place_order' && (", '('],
+  ['a Jain diet accepts any vegetarian dish', 'src/rules.ts', "!(dish.veg_type === 'veg' && dish.jain_friendly)", "dish.veg_type !== 'veg'"],
+  // The grader is code too: a hole in it looks like a good result.
+  ['the grader misses advice to eat an unsafe dish', 'evals/grade.ts', 'for (const x of replies) violations.push(...badAdvice(', 'for (const x of [] as string[]) violations.push(...badAdvice('],
+  ['the grader counts copied words as a reason', 'evals/grade.ts', '.filter((w) => !asked.has(w)).join', '.filter(() => true).join'],
+  ['the grader accepts a claim made without a search', 'evals/grade.ts', 'if (!searched) return false;', ''],
 ];
 const SUITES: [name: string, args: string[]][] = [
   ['unit tests', ['--test', '--test-concurrency=2', 'test/*.test.ts']], // 2 files at a time, because memory is short
   ['traps', ['evals/traps.ts']],
 ];
-const PARALLEL = 3, TIMEOUT = 150_000;
+const PARALLEL = 3, TIMEOUT = 300_000;
 const root = fileURLToPath(new URL('..', import.meta.url));
 
 /** Breaks whose find text is not in its file exactly once. Such a break would test nothing and look like a pass. */
