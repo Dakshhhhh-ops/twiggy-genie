@@ -8,7 +8,8 @@ export type ChatMessage =
   | { role: 'tool'; tool_call_id: string; content: string };
 export interface Tool { type: 'function'; function: { name: string; description: string; parameters: unknown } }
 export interface Reply { content: string; tool_calls?: ToolCall[]; model?: string; usage?: { input: number; output: number } }
-export type Llm = (messages: ChatMessage[], tools: Tool[], onText: (delta: string) => void, options?: { mustUseTool?: boolean; noWait?: boolean }) => Promise<Reply>;
+/** onText gets the answer piece by piece and returns true when the person can now see some of it. An empty piece means the answer starts again: forget any text not shown yet. */
+export type Llm = (messages: ChatMessage[], tools: Tool[], onText: (delta: string) => boolean | void, options?: { mustUseTool?: boolean; noWait?: boolean }) => Promise<Reply>;
 
 const MAX_TOKENS = 1024; // Room for a short reply with tool calls and the model's hidden reasoning, which counts too.
 const TIMEOUT_MS = 20_000; // For one request, from the question to the last word of the answer.
@@ -20,7 +21,7 @@ export function createLlm(env: NodeJS.ProcessEnv = process.env): Llm {
   return async function ask(messages, tools, onText, options = {}): Promise<Reply> {
     let retryIn = Infinity;
     for (const model of models) {
-      let started = false;
+      let shown = false;
       try {
         const res = await fetch(`${base}/chat/completions`, {
           method: 'POST',
@@ -35,10 +36,11 @@ export function createLlm(env: NodeJS.ProcessEnv = process.env): Llm {
         const wait = parseFloat(res.headers.get('retry-after') ?? ''); // Seconds. A date or no header gives NaN, and then we do not wait for this model.
         if (res.status === 429 && wait >= 0) retryIn = Math.min(retryIn, wait);
         if (!res.ok) throw new Error(`HTTP ${res.status} ${(await res.text()).slice(0, 200)}`);
-        return { ...(await readStream(res, (d) => { started = true; onText(d); })), model };
+        return { ...(await readStream(res, (d) => { if (onText(d)) shown = true; })), model };
       } catch (e) {
         console.warn(`${model} failed: ${(e as Error).message}`);
-        if (started) throw busy(); // Half an answer is already on screen; do not start another one.
+        if (shown) throw busy(); // The person has read part of this answer, so a second one would confuse them.
+        onText(''); // Nothing was shown: the next model starts with a clean page.
       }
     }
     // Free quotas refill within seconds, so one short wait beats an error.

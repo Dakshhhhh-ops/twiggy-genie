@@ -18,7 +18,7 @@ after(() => { http.close(); http.closeAllConnections(); });
 beforeEach(() => { script = []; asked = []; shown = []; console.warn = () => {}; }); // moving to the next model is normal here
 
 const ask = createLlm({ LLM_BASE_URL: `http://localhost:${(http.address() as AddressInfo).port}`, LLM_MODELS: 'first,second' });
-const run = () => ask([{ role: 'user', content: 'hi' }], [], (d) => { shown.push(d); });
+const run = (onText: Parameters<typeof ask>[2] = (d) => { shown.push(d); }) => ask([{ role: 'user', content: 'hi' }], [], onText);
 const models = () => asked.map((a) => a.model);
 
 const event = (delta: object, finish_reason: string | null = null) => `data: ${JSON.stringify({ choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
@@ -123,4 +123,17 @@ test('a model that hangs, before or during its answer, gives way to the next one
     assert.deepEqual([reply.content, reply.tool_calls, reply.model], ['Hello', undefined, 'second']);
   }
   assert.deepEqual(limit.mock.calls.map((c) => (c.arguments as unknown[])[0]), [20_000, 20_000, 20_000, 20_000]);
+});
+
+test('a model that fails before anything was shown gives way, and its half sentence is dropped', async () => {
+  let held = '';
+  script = [stream(text('Your ord'), event({}, 'length')), stream(text('All good.'), DONE)];
+  const reply = await run((d) => { held = d && held + d; return false; }); // an empty text means: start again
+  assert.deepEqual([reply.content, held], ['All good.', 'All good.']);
+});
+
+test('once a sentence was shown, a failure is an error and not a second answer', async () => {
+  script = [stream(text('Here is dosa. '), text('It'), 'data: {"error":{"message":"overloaded"}}\n\n')];
+  await assert.rejects(run((d) => d.includes('.')), busy);
+  assert.deepEqual(models(), ['first']);
 });
