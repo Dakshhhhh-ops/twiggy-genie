@@ -24,6 +24,12 @@ How it works, the data model and the trade-offs: [docs/ARCHITECTURE.md](docs/ARC
 | "Try to break Genie" page | `/break.html`: 11 attacks on the live server, free text for Genie, and the eval results |
 | Deployment | Set up for Vercel with Postgres, not live yet |
 
+## Try it quickly
+
+On the welcome page, **Try it with a fresh test account** makes a new account with a sample profile (vegetarian, Bengaluru, tree-nut allergy)
+and lists things to try: an order in chat, "no peanuts", an order above ₹2,000, a group table, connecting an assistant and `/break.html`.
+Every tap makes a new account, so nobody shares a cart. It uses the normal signup, with its limit of 20 an hour for each address.
+
 ## Run it
 
 Needs Node 24 or newer.
@@ -98,3 +104,4 @@ The browser turns speech into text and may use its own online service for it. Ou
 | 22 Dec 2026 | Claude Code | A Claude agent wrote approval for outside assistants, with scoped tokens and tests; Claude Code reviewed and merged it |
 | 22 Dec 2026 | Claude Code | A second Claude agent wrote the "Try to break Genie" page and the time and weather ideas; Claude Code reviewed and merged them |
 | 22 Dec 2026 | Claude Code | A Claude agent attacked the group table. It found that an allergy written only in the wish box could be missed, and that the host's seat did not follow their profile. Claude Code fixed both, and added tests for each attack |
+| 22 Dec 2026 | Claude Code | A Claude agent wrote assistant limits, the messages that say what changed, the test-account button and the check list next to every yes; Claude Code reviewed and merged them |

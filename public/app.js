@@ -76,6 +76,37 @@ $('who').addEventListener('click', () => {
   $('welcome').hidden = false;
 });
 $('account').city.addEventListener('change', () => { $('account').address.value = ''; });
+
+// A fresh account for anyone trying the app, judges included, so no two people share a cart.
+// It is a real signup, so the assistants dialog works too. example.com is reserved for examples; the password is never shown.
+const SAMPLE = { city: 'Bengaluru', diet: 'veg', allergens: ['tree_nut'], budget: null };
+$('test-account').addEventListener('click', async (e) => {
+  e.target.disabled = true;
+  try {
+    const id = crypto.randomUUID();
+    token = (await json('/api/signup', { method: 'POST', body: { ...SAMPLE, email: `test-${id.slice(0, 13)}@example.com`, password: id } })).token;
+    localStorage.setItem('token', token);
+    await openShop();
+    showTour();
+  } catch (err) { $('test-error').textContent = err.message; }
+  e.target.disabled = false;
+});
+/** Things worth trying, each one tap away. */
+function showTour() {
+  const tryIt = (text, run) => el('li', {}, el('button', { type: 'button', textContent: text, onclick: run }));
+  const tour = el('section', { className: 'tour', ariaLabel: 'Things to try' },
+    el('h2', { textContent: 'Things to try' }),
+    el('p', { textContent: 'This test account is vegetarian, in Bengaluru, allergic to tree nuts. Your cart is yours alone.' }),
+    el('ol', {},
+      tryIt('Order in chat: "paneer butter masala"', () => send('Paneer butter masala please')),
+      tryIt('Say "no peanuts", then ask for peanut chikki', () => send('No peanuts. Get me a peanut chikki')),
+      tryIt('Order above ₹2,000 and see it ask twice', () => send('Ten paneer butter masala')),
+      tryIt('Open a group table', () => $('friends').click()),
+      tryIt('Connect an assistant, with a spending limit', () => $('open-assistants').click()),
+      el('li', {}, el('a', { href: 'break.html', textContent: 'Try to break Genie on /break.html' }))),
+    el('button', { type: 'button', className: 'close', textContent: 'Hide this list', onclick: () => { tour.remove(); $('message').focus(); } }));
+  $('log').prepend(tour);
+}
 $('close-profile').addEventListener('click', () => { $('welcome').hidden = true; $('shop').hidden = false; });
 
 function logout() {
