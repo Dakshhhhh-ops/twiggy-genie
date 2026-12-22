@@ -6,7 +6,7 @@ import { after, test } from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { createApp } from '../src/app.ts';
-import { foodAnswer, isYes, mustSearch, wantsCancel } from '../src/agent.ts';
+import { foodAnswer, isNo, isYes, mustSearch, wantsCancel } from '../src/agent.ts';
 import { whatChanged } from '../src/commerce.ts';
 import { openDb } from '../src/db.ts';
 import type { ChatMessage, Llm, Reply, Tool } from '../src/llm.ts';
@@ -190,9 +190,9 @@ test('sign up, log in and bad input', async () => {
 });
 
 const use = (name: string, args: object = {}): Partial<Reply> => ({ tool_calls: [{ id: 'c1', type: 'function', function: { name, arguments: JSON.stringify(args) } }] });
-async function say(token: string, message: string, ...replies: Partial<Reply>[]) {
+async function say(token: string, message: string | { message: string; confirm_total?: number }, ...replies: Partial<Reply>[]) {
   script.splice(0, Infinity, ...replies);
-  const body = await (await post('/api/chat', { message }, token)).text();
+  const body = await (await post('/api/chat', typeof message === 'string' ? { message } : message, token)).text();
   const events = body.split('\n').filter((l) => l.startsWith('data: ')).map((l) => JSON.parse(l.slice(6)));
   return { events, text: events.findLast((e) => e.type === 'message')?.text as string, cart: events.findLast((e) => e.type === 'cart')?.cart };
 }
@@ -209,6 +209,11 @@ test('limits stated in chat are read by code', () => {
 test('only a plain yes counts as a yes', () => {
   for (const t of ['yes', 'Yes please', 'haan kar do', 'ok place the order', 'go ahead!']) assert.ok(isYes(t), t);
   for (const t of ['yes but make it two', 'no', 'yes?', 'okay wait', 'yesterday I had dosa', 'is it spicy']) assert.ok(!isYes(t), t);
+});
+
+test('only a plain no counts as a no', () => {
+  for (const t of ['no', 'not yet', 'Not now, thanks', 'no thank you', 'nahi', 'abhi nahi', 'wait', 'ruko', "don't order it", 'mat karo', 'cancel', 'नहीं']) assert.ok(isNo(t), t);
+  for (const t of ['yes', 'no, make it two', 'no raita', 'thanks', 'wait, I am allergic to soy', 'not spicy', 'kar do', 'now', '']) assert.ok(!isNo(t), t);
 });
 
 test('Hinglish consent: only yes-words count, in either script', () => {
@@ -344,6 +349,37 @@ test('Genie cannot be talked past an allergy, and asks twice above ₹2,000', as
   await say(token, 'ten dosas', use('add_to_cart', { dish_id: 'D0001', quantity: 10 }), { content: 'Done.' });
   assert.match((await say(token, 'yes')).text, /check once more.*₹2000/);
   assert.match((await say(token, 'yes')).text, /Order placed/);
+});
+
+test('a yes orders only the total on the button, and a no is answered by code', async () => {
+  const { token, call } = await mcp({});
+  const preview = (quantity: number) => say(token, 'dosas', use('add_to_cart', { dish_id: 'D0001', quantity, mode: 'set' }), { content: 'Crisp.' });
+  const press = (confirm_total?: number, message = 'yes') => say(token, { message, confirm_total }, { content: 'Hm?' });
+  await preview(1);
+  const old = await press(999);
+  assert.match(old.text, /^The total on your screen was not the total of this order, so nothing was ordered\.\n\n1 x Mysore.*Reply yes/s);
+  assert.equal(old.events.find((e) => e.type === 'preview').total, 343);
+  assert.equal((await call('track_order')).error, 'not_found');
+
+  let before = seen.length;
+  assert.equal((await press(undefined, 'not yet')).text, 'Okay, nothing was ordered.');
+  assert.equal((await press(343)).text, 'That preview is no longer open, so nothing was ordered.');
+  assert.equal(seen.length, before, 'no model call');
+  assert.equal((await call('track_order')).error, 'not_found');
+
+  // The second question above ₹2,000 has the same checks and the same guard.
+  await preview(10);
+  const second = (await press(3430)).events.find((e) => e.type === 'preview');
+  assert.deepEqual([second.again, second.total], [true, 3430]);
+  assert.match(second.checks.join(' '), /above ₹2,000/);
+  assert.equal((await press(343)).events.find((e) => e.type === 'preview').again, true, 'still the second question');
+  assert.match((await press(3430)).text, /^Order placed/);
+
+  await preview(1);
+  await call('add_to_cart', { dish_id: 'D0001', quantity: 3, mode: 'set' });
+  const changed = (await press(343)).text;
+  assert.match(changed, /went from 1 to 3\.$/);
+  assert.doesNotMatch(changed, /preview_order/, 'a person is not told about tools');
 });
 
 test('cancelling needs the user\'s own word', () => {

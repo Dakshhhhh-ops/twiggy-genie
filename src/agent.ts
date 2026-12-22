@@ -12,7 +12,7 @@ import { foodsNamed, statedLimits, stricter, unclearFoods, type Allergen, type L
 export type Emit = (event: { type: string; [k: string]: unknown }) => void;
 /** The question code asked last. Only the very next message can answer it, and code reads that answer. */
 type Waiting =
-  | { for: 'order'; confirmation_id: string }
+  | { for: 'order'; preview: any; again: boolean } // the preview as shown; again: this is the second question
   | { for: 'cancel'; order_id: string }
   | { for: 'food'; foods: Allergen[]; message: string }; // message: the request to go on with after the answer
 interface Chat { messages: ChatMessage[]; waiting: Waiting | null; limits: Limits }
@@ -46,13 +46,20 @@ export function isYes(text: string) {
   return rest !== said && /^[\s,.!👍🙏-]*$/u.test(rest.replace(POLITE, ' '));
 }
 
+const NO = /\b(?:no|nope|nah|not (?:yet|now)|nahi|don't|dont|do not|mat|wait|ruko|stop|later|rehne do|cancel)\b/g;
+/** A no with nothing left over, so "no, make it two" still goes to the model. */
+export function isNo(text: string) {
+  const said = plain(text), rest = said.replace(NO, ' ');
+  return rest !== said && /^[\s,.!]*$/.test(rest.replace(/\b(?:thanks|thank you|kar do)\b/g, ' ').replace(POLITE, ' '));
+}
+
 /** The answer to "keep it out, or do you want it?". Null when the message is about something else. */
 export function foodAnswer(text: string, food: Allergen): 'avoid' | 'want' | null {
   if (foodsNamed(text).includes(food) && !unclearFoods(text, []).includes(food)) return 'want'; // "I want peanut"
   const said = plain(text).trim();
   if (/\b(?:don't|dont|do not|no need to) (?:keep|leave|avoid|remove)\b|\b(?:no|not) allergy\b/.test(said)) return 'want';
   if (/\b(?:keep|leave|take) (?:\w+ ){0,3}(?:out|away|off)\b|\b(?:avoid|remove|exclude|skip|without|don't want|dont want|do not want) (?:it|them|that|this|both)\b|^(?:avoid|remove|exclude|skip)\b|\ballergy\b/.test(said)) return 'avoid';
-  if (isYes(text) || /^(?:no|nahi|mat)(?: (?:thanks|thank you|please|chahiye|kar do))?[.!]?$/.test(said)) return 'avoid'; // a bare yes or no could mean either, so the safe one
+  if (isYes(text) || isNo(text) || /^nahi chahiye\b/.test(said)) return 'avoid'; // a bare yes or no could mean either, so the safe one
   if (/\b(?:want|love|like|include|keep|add) (?:it|them|that|this|both)\b|\b(?:it|that|they|them)(?:'s| is| are|'re)? (?:fine|ok|okay)\b|^(?:want|chahiye)[.!]?$/.test(said)) return 'want';
   return null;
 }
@@ -162,7 +169,7 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm, ideas: ReturnType<
   const messages = async (userId: string) => (await load(userId)).messages;
   const reset = (userId: string) => db.query('DELETE FROM chats WHERE user_id=$1', [userId]);
 
-  async function turn(account: User, text: string, emit: Emit) {
+  async function turn(account: User, text: string, emit: Emit, confirmTotal?: number) {
     const chat = await load(account.id);
     text = text.replaceAll('\0', '');
     // Limits stated in the chat ("no peanuts", "I'm vegetarian", "under 300") join the profile and are enforced in code.
@@ -202,7 +209,10 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm, ideas: ReturnType<
 
     chat.messages.push({ role: 'user', content: text });
     try {
-      if (waiting?.for === 'order' && isYes(text)) await order(waiting.confirmation_id);
+      if (waiting?.for === 'order' && isYes(text)) await order(waiting);
+      else if (confirmTotal !== undefined && isYes(text)) say('That preview is no longer open, so nothing was ordered.'); // a button on an old screen
+      else if (waiting?.for === 'order' && isNo(text)) say('Okay, nothing was ordered.');
+      else if (waiting?.for === 'cancel' && isNo(text)) say('Okay, your order was not cancelled.');
       else if (waiting?.for === 'cancel' && isYes(plain(text).replace(/\bcancel\b/, ''))) await cancel(waiting.order_id); // "yes, cancel it"
       else if (unclear.length) askAboutFood();
       else await think();
@@ -221,13 +231,14 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm, ideas: ReturnType<
     }
 
     /** The user's yes is handled here, by code. The model has no way to place an order. */
-    async function order(confirmation_id: string) {
-      const { ok, data, raw } = await call('place_order', { confirmation_id });
+    async function order({ preview, again }: Extract<Waiting, { for: 'order' }>) {
+      if (confirmTotal !== undefined && confirmTotal !== preview.total) return say(...askForYes('The total on your screen was not the total of this order, so nothing was ordered.', preview, again));
+      const { ok, data, raw } = await call('place_order', { confirmation_id: preview.confirmation_id });
       // What changed at a table names the guests, so the model reads only that it changed.
       if (!ok) return say(`I could not place the order. ${readError(raw)}`, ...(raw.includes('"cart_changed"') ? ['I could not place the order. It changed after the preview.'] : []));
       if (data.status === 'NEEDS_SECOND_CONFIRMATION') {
-        chat.waiting = { for: 'order', confirmation_id: data.confirmation_id };
-        emit({ type: 'preview', total: data.total, again: true });
+        // The server has just compared the cart with the preview, so the checks shown with the first question still hold.
+        waitForYes({ ...preview, confirmation_id: data.confirmation_id }, true);
         return say(`Please check once more. ${data.reasons.join(' ')} Reply yes again to place it.`);
       }
       emit({ type: 'order', order: data });
@@ -259,7 +270,7 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm, ideas: ReturnType<
         const reply = await llm([...system, ...chat.messages.map((m) => ('shown' in m ? { role: m.role, content: m.content } : m))], tools, sentenceStream(emit, allowed), { mustUseTool: step === 0 && mustSearch(request) });
         if (!reply.tool_calls?.length) {
           if (changed && !preview) preview = await previewed(); // A changed cart always ends in a preview.
-          if (preview) return say(...askForYes(sentences(reply.content).filter(allowed).join(' '), preview));
+          if (preview) return say(...askForYes(sentences(reply.content).filter((s) => allowed(s) && !/\?|₹|\brs\b|\breply\b|\bconfirm|\blet me know\b|^note:/i.test(s) && !s.includes(preview.restaurant_name)).join(' '), preview));
           if (!sentences(reply.content).every(allowed)) return say('Nothing was ordered or cancelled just now. What would you like to do?');
           const text = reply.content || 'Sorry, I lost my train of thought. Could you say that again?';
           return say(needsTheTruth(text, statuses) ? `${text}\n\n${NOTHING_DONE}` : text, text);
@@ -289,16 +300,19 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm, ideas: ReturnType<
       else say('I could not work that out. Could you put it another way?');
     }
 
+    function waitForYes(preview: any, again: boolean) {
+      chat.waiting = { for: 'order', preview, again };
+      emit({ type: 'preview', total: preview.total, again, checks: preview.checks ?? [] });
+    }
+
     async function previewed() {
       const r = await call('preview_order', {});
       return r.ok ? r.data : null;
     }
 
     /** Fixed wording from real numbers, once for the person and once for the model. The model's own questions and copies of this summary are dropped, so "yes" can only mean this. */
-    function askForYes(modelText: string, p: any) {
-      chat.waiting = { for: 'order', confirmation_id: p.confirmation_id };
-      emit({ type: 'preview', total: p.total, again: false, checks: p.checks ?? [] });
-      const kept = sentences(modelText).filter((s) => !/\?|₹|\brs\b|\breply\b|\bconfirm|\blet me know\b|^note:/i.test(s) && !s.includes(p.restaurant_name)).join(' ').trim();
+    function askForYes(kept: string, p: any, again = false) {
+      waitForYes(p, again);
       const text = (who: (i: any, n: number) => string) => `${kept ? `${kept}\n\n` : ''}${p.items.map((i: any, n: number) => `${i.for ? `${who(i, n)}: ` : `${i.quantity} x `}${i.name}`).join(', ')} from ${p.restaurant_name}, ₹${p.total}, about ${p.eta_minutes} minutes, to ${p.address}. ${p.allergens.length ? `Contains ${p.allergens.join(', ').replace('_', ' ')}` : 'It has none of the allergens we track'}.${p.will_ask_twice_because.map((r: string) => ` Note: ${r}`).join('')} Reply yes to place this order.`;
       return [text((i) => i.for), text((_, n) => seat(n))] as const;
     }
@@ -336,8 +350,10 @@ function trim(messages: ChatMessage[]) {
   return messages.filter((m, i) => i >= from && (i >= detailed || m.role === 'user' || (m.role === 'assistant' && !m.tool_calls)));
 }
 
+/** Parts of our own messages that tell a model what to do next. A person does not read them. */
+const FOR_THE_MODEL = / \([DR]\d+\)|; suggest an alternative|: ask the user, then retry with replace_cart true| Call \w+_order.*/g;
 function readError(raw: string): string {
-  try { return JSON.parse(raw).message; } catch { return 'The tool call was not valid.'; }
+  try { return JSON.parse(raw).message.replace(FOR_THE_MODEL, ''); } catch { return 'The tool call was not valid.'; }
 }
 
 function summary(name: string, d: any): string {

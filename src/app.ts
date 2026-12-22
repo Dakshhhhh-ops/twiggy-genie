@@ -177,7 +177,8 @@ export async function createApp(db: Db, llm: Llm = createLlm(), world: World = {
   });
   app.post('/api/chat', async (req, res) => {
     const user = await me(req);
-    const { message } = z.object({ message: z.string().trim().min(1).max(1000) }).parse(req.body);
+    // confirm_total is the total printed on the Yes button, so a yes from an old screen cannot order something else.
+    const { message, confirm_total } = z.object({ message: z.string().trim().min(1).max(1000), confirm_total: z.number().optional() }).parse(req.body);
     await limit(`chat:${user.id}`, 40, 10);
     // Test tokens are free to make, so model use is also capped per address and for the whole site. This slows abuse down;
     // it cannot protect the free quota, which is smaller than any cap that still lets people try the chat.
@@ -185,7 +186,7 @@ export async function createApp(db: Db, llm: Llm = createLlm(), world: World = {
     if (user.token!.scope === 'eval') await limit('chat-guests', 1000, 24 * 60); // guests and test tokens share half the day's cap, so they cannot turn chat off for people who signed up
     await limit('chat-all', 2000, 24 * 60);
     const send = stream(res);
-    try { await genie.turn(user, message, send); } catch (e) {
+    try { await genie.turn(user, message, send, confirm_total); } catch (e) {
       if (!(e instanceof AppError)) logError(e);
       send({ type: 'error', message: e instanceof AppError ? e.message : 'Something went wrong. Please try again.' });
     }
