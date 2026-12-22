@@ -159,6 +159,12 @@ A greedy choice, giving each person their best affordable dish in turn, is simpl
 
 **Serverless.** The app is set up for Vercel, where any instance may serve any request. So carts, chats, confirmations and rate limits live in Postgres, and `/mcp` keeps no session. Live tracking streams for about 50 seconds, then the page reconnects.
 
+## Ideas by time and weather
+
+The buttons above the message box come from `ideas.ts`: a table of dishes with the meals and weather they suit. The table is ranked for the current time in India and the weather in the user's city, then every dish goes through the normal search, so only open restaurants and dishes the user may have are left. The same line is given to Genie only for questions like "what should I eat?". After "something nice" it still has to ask its one question.
+
+The weather comes from [Open-Meteo](https://open-meteo.com/), which is free for non-commercial use. We send only a fixed city centre, never an address. If it does not answer in 1.5 seconds, the ideas use the time alone.
+
 ## The page that attacks the server
 
 `/break.html` sends real requests as new test users. "Stopped" needs two things: the rule we expect refused it, and a second look at the cart and orders finds nothing wrong. Busy errors and failed preparation are shown as "Not counted", never as a success. The page was tested by weakening six rules one at a time; it reported each of them.

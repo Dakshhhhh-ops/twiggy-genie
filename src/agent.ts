@@ -3,6 +3,7 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import type { User } from './auth.ts';
 import type { Commerce } from './commerce.ts';
 import type { Db } from './db.ts';
+import { wantsIdeas, type createIdeas } from './ideas.ts';
 import type { ChatMessage, Llm } from './llm.ts';
 import { buildMcpServer } from './mcp.ts';
 import { plain } from './hinglish.ts';
@@ -81,7 +82,7 @@ function forModel(name: string, data: any): string {
   return JSON.stringify(data);
 }
 
-export function createAgent(db: Db, shop: Commerce, llm: Llm) {
+export function createAgent(db: Db, shop: Commerce, llm: Llm, ideas: ReturnType<typeof createIdeas>) {
   async function load(userId: string): Promise<Chat> {
     const { rows } = await db.query('SELECT messages, pending, limits FROM chats WHERE user_id=$1', [userId]);
     return rows[0] ?? { messages: [], pending: null, limits: { allergens: [] } };
@@ -159,7 +160,7 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm) {
       const tools = (await mcp.listTools()).tools.filter((t) => t.name !== 'place_order' && (t.name !== 'cancel_order' || wantsCancel(text)) && (!GROUP_TOOLS.includes(t.name) || aboutGroup(text)))
         .map((t) => ({ type: 'function' as const, function: { name: t.name, description: t.description ?? '', parameters: t.inputSchema } }));
       // Built once per turn: a cart refreshed halfway makes the model think its own additions were already there.
-      const system = [aboutGroup(text) ? `${PROMPT}\n\n${GROUP_PROMPT}` : PROMPT, await context(user)].map((content) => ({ role: 'system' as const, content }));
+      const system = [aboutGroup(text) ? `${PROMPT}\n\n${GROUP_PROMPT}` : PROMPT, await context(user, text)].map((content) => ({ role: 'system' as const, content }));
       let preview: any = null;
       let informed = false; // a tool reported on a real order in this turn, so the model may talk about it
       let changed = false; // the cart was changed in this turn and has something in it
@@ -207,14 +208,16 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm) {
     }
   }
 
-  async function context(user: User) {
-    const [cart, usuals] = await Promise.all([shop.cart(user), shop.usuals(user)]);
+  async function context(user: User, text: string) {
+    // Only for "what should I eat?". After "something nice" the model must ask its one question, so it is not shown any ideas.
+    const [cart, usuals, idea] = await Promise.all([shop.cart(user), shop.usuals(user), wantsIdeas(text) ? ideas(user) : null]);
     const l = user.limits!;
     const items = cart.items.map((i) => `${i.quantity} x ${i.name} (${i.dish_id}, ₹${i.unit_price})`).join('; ');
     return [
       `User: diet ${l.diet ?? user.diet}; allergens ${[...new Set([...user.allergens, ...l.allergens])].join(', ') || 'none'}; city ${user.city}; budget ${l.budget ?? user.budget ?? 'not set'}.`,
       `Cart: ${items ? `${cart.restaurant_id} ${cart.restaurant_name}: ${items}; total ₹${cart.total}` : 'empty'}.`,
       `Ordered before: ${usuals.map((u) => `${u.name} (${u.dish_id}) from ${u.restaurant_name}, ${u.times} times`).join('; ') || 'nothing yet'}.`,
+      ...(idea?.dishes.length ? [`The user wants a suggestion, which is a clue. ${idea.why}. Dishes that suit it and are open and safe for them: ${idea.dishes.join(', ')}. Search for the one that fits their words best.`] : []),
     ].join('\n');
   }
 

@@ -20,6 +20,8 @@ How it works, the data model and the trade-offs: [docs/ARCHITECTURE.md](docs/ARC
 | Bonus: group orders | Done. Tested with four browsers at one table |
 | Approve orders from other assistants on the page | Done. Tested with our own MCP calls, not yet with a third-party assistant |
 | Bonus: voice | Built with the browser's own speech support. Tested with simulated speech, not yet with a real microphone |
+| Bonus: ideas by time and weather | Done. Uses Open-Meteo, and works by time alone when the weather is not available |
+| "Try to break Genie" page | `/break.html`: 11 attacks on the live server, free text for Genie, and the eval results |
 | Deployment | Set up for Vercel with Postgres, not live yet |
 
 ## Run it
@@ -92,4 +94,5 @@ The browser turns speech into text and may use its own online service for it. Ou
 | 21 Dec 2026 | Claude Code | Wrote the evals, trap tasks, Hinglish and voice. A separate Claude agent attacked the finished app; its findings, such as an allergy lost beside an unknown word, were fixed |
 | 22 Dec 2026 | Claude Code | Wrote the group table: solver, page and tests |
 | 22 Dec 2026 | Claude Code | A Claude agent wrote approval for outside assistants, with scoped tokens and tests; Claude Code reviewed and merged it |
+| 22 Dec 2026 | Claude Code | A second Claude agent wrote the "Try to break Genie" page and the time and weather ideas; Claude Code reviewed and merged them |
 | 22 Dec 2026 | Claude Code | A Claude agent attacked the group table. It found that an allergy written only in the wish box could be missed, and that the host's seat did not follow their profile. Claude Code fixed both, and added tests for each attack |

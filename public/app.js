@@ -5,7 +5,6 @@ import { el, events } from './lib.js';
 const $ = (id) => document.getElementById(id);
 const DIETS = { veg: 'Vegetarian', jain: 'Jain', eggetarian: 'Eggetarian', nonveg: 'Non-vegetarian' };
 const STAGES = { PLACED: 'Placed', ACCEPTED: 'Accepted', PREPARING: 'Being prepared', OUT_FOR_DELIVERY: 'Out for delivery', DELIVERED: 'Delivered' };
-const IDEAS = ['Something spicy under ₹300', 'A light lunch', 'Biryani for two', 'A dessert under ₹150'];
 
 let token = localStorage.getItem('token');
 let user = null;
@@ -126,9 +125,14 @@ function bubble(role, text) {
   $('log').scrollTop = $('log').scrollHeight;
   return node;
 }
-function greet() {
-  bubble('assistant', 'What do you feel like eating? You can mention a dish, a budget, how soon you want it, or anything to avoid.');
-  $('ideas').replaceChildren(...IDEAS.map((text) => el('button', { type: 'button', textContent: text, onclick: () => send(text) })));
+async function greet() {
+  const greeting = bubble('assistant', 'What do you feel like eating? You can mention a dish, a budget, how soon you want it, or anything to avoid.');
+  $('ideas').replaceChildren();
+  const { why, dishes, weather_used } = await json('/api/ideas').catch(() => ({ dishes: [] })); // the chat works without ideas
+  if (!dishes.length || $('log').lastChild !== greeting) return; // the chat has moved on
+  $('ideas').replaceChildren(
+    el('p', {}, `${why}. `, ...(weather_used ? [el('a', { href: 'https://open-meteo.com/', textContent: 'Weather data by Open-Meteo.com' })] : [])),
+    ...dishes.map((text) => el('button', { type: 'button', textContent: text, onclick: () => send(text) })));
 }
 
 async function send(text) {

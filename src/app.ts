@@ -7,6 +7,7 @@ import { createApprovals } from './approvals.ts';
 import { assistants, connectAssistant, createUser, login, LoginInput, ProfileInput, revokeAssistant, SignupInput, updateProfile, userFromHeader } from './auth.ts';
 import { createCommerce } from './commerce.ts';
 import type { Db } from './db.ts';
+import { createIdeas, type World } from './ideas.ts';
 import { createLlm, type Llm } from './llm.ts';
 import { buildMcpServer } from './mcp.ts';
 import { evalResults } from './results.ts';
@@ -23,10 +24,11 @@ const CartInput = z.object({
   dish_id: z.string(), quantity: z.number().int().min(0).max(50).default(1), mode: z.enum(['add', 'set']).default('add'), replace_cart: z.boolean().default(false),
 });
 
-export async function createApp(db: Db, llm: Llm = createLlm()) {
+export async function createApp(db: Db, llm: Llm = createLlm(), world: World = { fetch, now: () => new Date() }) {
   const shop = await createCommerce(db);
   const approvals = createApprovals(db, shop);
-  const genie = createAgent(db, shop, llm);
+  const ideas = createIdeas(shop, world);
+  const genie = createAgent(db, shop, llm, ideas);
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
@@ -89,6 +91,7 @@ export async function createApp(db: Db, llm: Llm = createLlm()) {
     res.json(await profile(req));
   });
 
+  app.get('/api/ideas', async (req, res) => { res.json(await ideas(await me(req))); });
   app.get('/api/restaurants', async (req, res) => { res.json(shop.search(await me(req), SearchQuery.parse(req.query))); });
   app.get('/api/restaurants/:id/menu', async (req, res) => { res.json(shop.menu(await me(req), req.params.id)); });
   app.get('/api/cart', async (req, res) => { res.json(await shop.cart(await me(req))); });
