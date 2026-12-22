@@ -177,7 +177,7 @@ function saveOffer() {
       box.replaceChildren(el('p', { textContent: 'Saved, thank you. A person will write the right answer for it and add it to our tests.' }));
     }, box); },
   },
-  el('p', { textContent: 'This saves your messages, Genie\'s replies, and your diet, allergies, city and budget. Not your name, email or address, and it is not linked to your account. Your first message may become a public test case.' }),
+  el('p', { textContent: 'This saves your messages, Genie\'s replies, and your diet, allergies, city and budget. Your email, address and phone numbers are removed and your account id is not kept, but other things you typed, such as a name, stay. Your first message may become a public test case.' }),
   note,
   el('div', { className: 'actions' },
     el('button', { className: 'primary', textContent: 'Save this chat' }),

@@ -100,8 +100,8 @@ The browser turns speech into text and may use its own online service for it. Ou
 ## Saved chats become tests
 
 Under Genie's latest reply is a link: "Wrong answer? Save this chat for our tests". Nothing is saved without that tap.
-The saved copy has the messages, the names of the tools Genie called, and the diet, allergens, city and budget. It has no user id,
-and the person's address, email and anything shaped like a phone number or email are replaced before it is stored.
+The saved copy has the messages, the names of the tools Genie called, and the diet, allergens, city and budget. It has no user id and only the day it was saved,
+and the person's address, email and anything shaped like a phone number or email are replaced before it is stored. It is not anonymous: a name typed in a message stays, and the chat it came from stays on the account until the person starts a new chat.
 
 A saved chat is not a test yet. `npm run golden` copies new ones to `evals/golden-inbox.json`, which git ignores. A person writes the right
 outcome in its `expect` field, with the same checks as the 40 sample requests, and `npm run golden -- --accept` moves it to `data/golden.json`,

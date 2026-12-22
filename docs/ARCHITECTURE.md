@@ -198,7 +198,7 @@ Three scripts check the checks. `npm run audit` breaks one rule at a time in a t
 
 ## Saved chats as tests
 
-A person who thinks Genie got it wrong can save the chat. The row has no user id, so it cannot be found from an account, shown back, or deleted on request; the trade is that it cannot be linked to anyone either. `redact()` in `golden.ts` replaces the person's own address and email wherever they appear, and anything shaped like an email or an Indian phone number. A name or a landmark typed in a message stays: the consent text says the first message may become a public test case.
+A person who thinks Genie got it wrong can save the chat. The row has no user id and only the day it was saved, so it cannot be found from an account, shown back, or deleted on request. That is not the same as anonymous, and a judge showed it: the chat it came from stays on the account until a new chat is started, so its text could be matched, and before the fix the save time matched a rate-limit row to the millisecond. `redact()` in `golden.ts` replaces the person's own address and email, matched by their words so commas and capitals do not matter, and anything shaped like an email or an Indian phone number. A name or a landmark typed in a message stays: the consent text says the first message may become a public test case.
 
 Only the first message is replayed as a test, because `evals/session.ts` sends one request and says yes to each preview. Later turns are kept in the inbox so the person labelling the chat can read what happened. `evals/golden.ts` checks each label against the same eight checks the sample requests use, with a strict schema, so a mistyped key such as `diet_okay` is an error instead of a check that silently never runs.
 
