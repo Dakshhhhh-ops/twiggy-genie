@@ -16,12 +16,13 @@ async function api(path, options) {
 }
 const url = `/api/tables/${encodeURIComponent(code)}`;
 const people = (n) => (n === 1 ? '1 person' : `${n} people`);
-const list = (names) => names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+const safeFor = (n) => (n === 1 ? 'Safe for you' : n === 2 ? 'Safe for both of you' : `Safe for all ${n} of you`);
 
 function show(t) {
   const changed = !shown || t.version !== shown.version;
   shown = t;
-  $('share').hidden = !!t.order;
+  const alone = t.you_are_host && t.people.length === 1 && !t.order; // then sharing the link is the next step, not ordering
+  $('share').hidden = !!t.order || !!t.closed || alone;
   if (changed) asking = null; // someone changed something, so the old question no longer counts
   if (!editing && changed) fillSeat(t);
   $('seat').hidden = !!t.order || !!t.closed;
@@ -30,10 +31,15 @@ function show(t) {
   $('plan').replaceChildren(
     el('h1', { textContent: t.closed ? 'This table has ordered' : order ? `${order.restaurant_name} is on it` : plan ? plan.restaurant_name : t.problem ? 'Nothing works yet' : `A table for ${t.people.length + 1}` }),
     el('p', { className: 'lead', textContent: order ? `${STAGES[order.status]}. ${rupees(order.total)} in all.`
-      : plan ? `Safe for all ${t.people.length} of you. ${plan.cuisine}, about ${plan.eta_minutes} minutes.`
-      : t.problem ? t.problem.reason : 'Say what you eat, and Genie finds one restaurant that is safe for everyone.' }),
+      : t.closed ? 'It is too late to join this table.'
+      : plan ? `${safeFor(t.people.length)}. ${plan.cuisine}, about ${plan.eta_minutes} minutes.`
+      : t.problem ? t.problem.reason : 'Say what you eat, and Twiggy finds one restaurant that is safe for everyone.' }),
+    ...(t.closed ? [el('p', {}, el('a', { href: '/', textContent: 'Order for yourself' }))] : []),
+    ...(alone ? [
+      el('p', { textContent: 'Now share the link. Each friend opens it and says what they eat.' }),
+      el('button', { className: 'primary share-first', textContent: 'Share this link', onclick: (e) => share(e.target) })] : []),
     ...(t.problem?.for_you ? [el('p', { className: 'for-you', textContent: tidyAmounts(t.problem.for_you) })] : []),
-    ...(t.problem?.waiting_for.length ? [el('p', { textContent: `Waiting for ${list(t.problem.waiting_for)} to decide.` })] : []),
+    ...(t.problem?.waiting_for.length ? [el('p', { textContent: 'Someone at the table is still deciding.' })] : []),
     el('ul', { className: 'plates' }, ...rows.map((r) => el('li', {},
       el('b', { textContent: r.for }),
       el('span', { className: 'dish', textContent: r.name ?? (t.you ? '' : 'Joined') }),
@@ -44,7 +50,7 @@ function show(t) {
       el('div', { className: 'total' }, el('span', { textContent: 'Total' }), el('span', { textContent: rupees(plan.total) })),
       el('details', {}, el('summary', { textContent: `${plan.checked} restaurants checked, ${plan.works} ${plan.works === 1 ? 'works' : 'work'} for everyone` }), working(plan))] : []),
     ...(t.problem ? [el('details', {}, el('summary', { textContent: `${t.problem.checked} restaurants checked, none works` }), working(t.problem))] : []),
-    ...(t.you_are_host && plan ? [hostButtons(t)] : !t.you_are_host && plan ? [el('p', { className: 'quiet', textContent: 'The host places the order when everyone is ready.' })] : []),
+    ...(t.you_are_host && plan ? [hostButtons(t, alone)] : !t.you_are_host && plan ? [el('p', { className: 'quiet', textContent: 'The host places the order when everyone is ready.' })] : []),
     el('p', { id: 'order-error', role: 'alert' }));
 }
 const canRemove = (t, id) => (t.you_are_host ? id !== t.you.id : id === t.you?.id);
@@ -53,8 +59,8 @@ const working = (r) => el('p', { textContent: [
   `That covers ${r.combinations.toLocaleString('en-IN', { maximumSignificantDigits: 3 })} possible meals${r.milliseconds ? `, settled in ${r.milliseconds} ms by code, not by the AI` : ''}. The pick keeps the least happy person as happy as possible, then the whole table, then the bill low.`,
 ].filter(Boolean).join(' ') });
 
-function hostButtons(t) {
-  if (!asking) return el('div', { className: 'actions' }, el('button', { className: 'primary', textContent: `Review the order for ${people(t.people.length)}`, onclick: review }));
+function hostButtons(t, alone) {
+  if (!asking) return el('div', { className: 'actions' }, el('button', { className: alone ? '' : 'primary', textContent: `Review the order for ${people(t.people.length)}`, onclick: review }));
   return el('div', { className: 'ask' },
     el('p', { textContent: asking.text }), checkList(asking.checks),
     el('div', { className: 'actions' }, el('button', { className: 'primary', textContent: `Yes, order for ${rupees(asking.total)}`, onclick: place }), el('button', { textContent: 'Not yet', onclick: () => { asking = null; show(shown); } })));
@@ -76,7 +82,7 @@ const place = attempt(async () => {
 });
 const remove = (button, id) => once(button, async () => {
   await api(`${url}/people/${id}`, { method: 'DELETE' });
-  if (id === shown.you?.id) { localStorage.removeItem(`table-${code}`); key = null; }
+  if (id === shown.you?.id) { localStorage.removeItem(`table-${code}`); localStorage.removeItem(`table-${code}-foods`); key = null; }
   show(await (await api(url)).json());
 }).catch((err) => { $('order-error').textContent = err.message; });
 
@@ -89,6 +95,7 @@ function fillSeat({ you }) {
   if (!you) return;
   f.elements.name.value = you.name; f.craving.value = you.craving; f.diet.value = you.diet; f.budget.value = you.budget ?? '';
   document.querySelectorAll('[name=allergens]').forEach((c) => { c.checked = you.allergens.includes(c.value); });
+  showFoods(JSON.parse(localStorage.getItem(`table-${code}-foods`) ?? '{}'));
 }
 $('seat').addEventListener('input', () => { editing = true; });
 $('seat').addEventListener('submit', (e) => {
@@ -99,7 +106,7 @@ $('seat').addEventListener('submit', (e) => {
     const foods = Object.fromEntries([...f].filter(([k]) => k.startsWith('food:')).map(([k, v]) => [k.slice(5), v]));
     const body = { name: f.get('name'), craving: f.get('craving'), diet: f.get('diet'), budget: Number(f.get('budget')) || null, allergens: f.getAll('allergens'), foods };
     const r = await (await api(`${url}/me`, { method: 'PUT', body })).json();
-    $('foods').hidden = true;
+    localStorage.setItem(`table-${code}-foods`, JSON.stringify(foods)); // the answers stay in the form, so they can be changed
     if (r.key) localStorage.setItem(`table-${code}`, key = r.key);
     editing = false;
     show(await (await api(url)).json());
@@ -110,20 +117,49 @@ $('seat').addEventListener('submit', (e) => {
   });
 });
 /** A wish is free text, so the server asks instead of guessing: "peanuts could kill me" and "peanut chikki" both name peanut. */
-function askFoods(words) {
-  const choice = (word, value, text) => el('label', {}, el('input', { type: 'radio', name: `food:${word}`, value, required: true }), ` ${text}`);
-  $('food-list').append(...words.filter((w) => !document.querySelector(`[name="food:${w}"]`)).map((w) =>
-    el('div', { className: 'food' }, el('b', { textContent: w }), choice(w, 'want', 'I want it'), choice(w, 'avoid', 'Keep it away from me'))));
-  $('foods').hidden = false;
-  document.querySelector('#food-list input:not(:checked)')?.focus();
+const ALLERGY_BOX = { peanut: 'peanut', nuts: 'tree_nut', 'tree nut': 'tree_nut', milk: 'dairy', gluten: 'gluten', soy: 'soy', egg: 'egg', shellfish: 'shellfish' };
+/** "I want it" never unticks an allergy or loosens a diet by itself. It says that they still leave this food out. */
+function checkWants() {
+  const f = $('seat');
+  for (const row of $('food-list').children) {
+    const { word } = row.dataset, wanted = row.querySelector('[value=want]').checked;
+    const ruledOut = word === 'meat' ? f.diet.value !== 'nonveg' : !!f.querySelector(`[name=allergens][value="${ALLERGY_BOX[word]}"]`)?.checked;
+    row.lastChild.hidden = !(wanted && ruledOut);
+  }
 }
-$('share').addEventListener('click', async () => {
+$('seat').addEventListener('change', checkWants);
+function foodRow(word, answer) {
+  const choice = (value, text) => el('label', {}, el('input', { type: 'radio', name: `food:${word}`, value, required: true, checked: value === answer }), ` ${text}`);
+  const row = el('div', { className: 'food' }, el('b', { textContent: word }), choice('want', 'I want it'), choice('avoid', 'Keep it away from me'),
+    el('p', { hidden: true, textContent: 'Your diet or allergies above still leave this out. Change them too if you can eat it.' }));
+  row.dataset.word = word;
+  return row;
+}
+function showFoods(answers) {
+  $('food-list').replaceChildren(...Object.entries(answers).map(([word, answer]) => foodRow(word, answer)));
+  $('foods').hidden = !$('food-list').children.length;
+  checkWants();
+}
+function askFoods(words) {
+  const rows = words.map((w) => foodRow(w));
+  $('food-list').append(...rows);
+  $('foods').hidden = false;
+  rows[0].querySelector('input').focus();
+}
+// A question about the old wish must not block saving the new one. Answers already given stay.
+$('seat').craving.addEventListener('input', () => {
+  for (const row of [...$('food-list').children]) if (!row.querySelector(':checked')) row.remove();
+  $('foods').hidden = !$('food-list').children.length;
+});
+async function share(button) {
   const link = { title: 'Eat together', text: 'Join my table and say what you eat:', url: location.href };
   if (navigator.share) return navigator.share(link).catch(() => {});
+  const text = button.textContent;
   await navigator.clipboard.writeText(location.href);
-  $('share').textContent = 'Link copied';
-  setTimeout(() => { $('share').textContent = 'Share link'; }, 2000);
-});
+  button.textContent = 'Link copied';
+  setTimeout(() => { button.textContent = text; }, 2000);
+}
+$('share').addEventListener('click', (e) => share(e.target));
 
 // Live: the server sends the table again whenever someone changes something.
 addEventListener('hashchange', () => location.reload());

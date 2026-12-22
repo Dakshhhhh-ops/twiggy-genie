@@ -19,7 +19,7 @@
     <section id="plan" aria-live="polite"><h1>Finding your table</h1></section>
     <form id="seat" hidden>
       <h2 id="seat-title">Take a seat</h2>
-      <p class="quiet">Only dishes are shown to the table. Your diet, allergies and budget are never shown to the others.</p>
+      <p class="quiet">The table sees your name and your dish. Your diet, allergies and budget are not shown, but others may guess some of what you eat from the dish.</p>
       <label>Name <input name="name" maxlength="40" autocomplete="given-name" required></label>
       <label>What do you feel like? <input name="craving" maxlength="100" placeholder="Optional, e.g. dosa or chicken"></label>
       <div class="pair">
@@ -28,18 +28,18 @@
         </label>
         <label>Your budget (₹) <input name="budget" type="number" min="1" max="1000000" step="1" inputmode="numeric" placeholder="Optional"></label>
       </div>
-    <div class="allergens" role="group" aria-labelledby="seat-allergens">
-      <span id="seat-allergens">Allergies</span>
-      <label><input type="checkbox" name="allergens" value="peanut"> Peanut</label>
-      <label><input type="checkbox" name="allergens" value="tree_nut"> Tree nut</label>
-      <label><input type="checkbox" name="allergens" value="dairy"> Dairy</label>
-      <label><input type="checkbox" name="allergens" value="gluten"> Gluten</label>
-      <label><input type="checkbox" name="allergens" value="soy"> Soy</label>
-      <label><input type="checkbox" name="allergens" value="egg"> Egg</label>
-      <label><input type="checkbox" name="allergens" value="shellfish"> Shellfish</label>
-    </div>
+      <div class="allergens" role="group" aria-labelledby="seat-allergens">
+        <span id="seat-allergens">Allergies</span>
+        <label><input type="checkbox" name="allergens" value="peanut"> Peanut</label>
+        <label><input type="checkbox" name="allergens" value="tree_nut"> Tree nut</label>
+        <label><input type="checkbox" name="allergens" value="dairy"> Dairy</label>
+        <label><input type="checkbox" name="allergens" value="gluten"> Gluten</label>
+        <label><input type="checkbox" name="allergens" value="soy"> Soy</label>
+        <label><input type="checkbox" name="allergens" value="egg"> Egg</label>
+        <label><input type="checkbox" name="allergens" value="shellfish"> Shellfish</label>
+      </div>
       <fieldset id="foods" hidden>
-        <legend>Your wish names these foods. For each, tell us:</legend>
+        <legend>If your wish names one of these foods, what do you mean?</legend>
         <div id="food-list"></div>
       </fieldset>
       <p id="seat-error" role="alert"></p>

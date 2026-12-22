@@ -179,6 +179,7 @@ aside p { margin: 2px 0 0; color: var(--muted); }
 #table-page header { justify-content: space-between; }
 #table-page a { color: inherit; text-underline-offset: 3px; }
 #table-page header a { text-decoration: none; }
+#table-page header button { flex: none; padding-inline: 14px; }
 #plan { padding: 22px 0 30px; }
 #plan h1 { font-size: clamp(34px, 9vw, 54px); }
 #plan .lead { margin-bottom: 18px; }
@@ -191,6 +192,8 @@ aside p { margin: 2px 0 0; color: var(--muted); }
 #plan .total { border: 0; padding: 14px 0 0; margin: 0; }
 #plan details { margin: 10px 0 20px; font-size: 15px; color: var(--muted); }
 #plan summary { cursor: pointer; width: fit-content; padding: 6px 0; }
+.share-first { width: 100%; padding-block: 12px; margin: 10px 0 18px; }
+#plan .actions button { flex: 1; padding-block: 12px; }
 .for-you { background: var(--yellow); border-radius: 12px; padding: 12px 16px; font-weight: 600; }
 .quiet { color: var(--muted); margin: 0; }
 #order-error, #seat-error { color: var(--red); }
@@ -200,9 +203,11 @@ aside p { margin: 2px 0 0; color: var(--muted); }
 #seat select { padding-inline: 8px 2px; }
 #seat .primary { padding-block: 12px; }
 #foods { border: 2px solid var(--ink); border-radius: 12px; padding: 12px 14px; }
-#foods legend { font-weight: 600; padding: 0 4px; }
+#foods legend { float: left; width: 100%; font-weight: 600; padding: 0; }
+#food-list { clear: both; }
 .food { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; padding: 6px 0; }
 .food b { min-width: 6em; }
+.food p { width: 100%; margin: 0; color: var(--red); }
 .food label { display: flex; align-items: center; gap: 6px; font-weight: 400; }
 .food input { width: auto; margin: 0; accent-color: var(--green); }
 .save-chat { font-size: 15px; }
