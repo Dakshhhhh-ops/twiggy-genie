@@ -17,7 +17,7 @@ type Waiting =
   | { for: 'food'; foods: Allergen[]; message: string }; // message: the request to go on with after the answer
 interface Chat { messages: ChatMessage[]; waiting: Waiting | null; limits: Limits }
 
-const MAX_STEPS = 6;
+const MAX_STEPS = 6, MAX_CALLS = 8; // model replies in one turn, and tool calls run from one reply
 const CANCELLABLE = ['PLACED', 'ACCEPTED']; // cancel_order checks this again
 const PROMPT = `You are Genie, the ordering assistant of Twiggy, an Indian food delivery app. Use the tools; never invent dishes, prices or ids. Only name a dish as available or as an alternative if a search in this chat returned it.
 
@@ -305,11 +305,12 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm, ideas: ReturnType<
         }
         chat.messages.push({ role: 'assistant', content: reply.content, tool_calls: reply.tool_calls });
         let toCancel: any = null; // the order the model wants to cancel
-        for (const c of reply.tool_calls) {
+        for (const [n, c] of reply.tool_calls.entries()) {
           const name = c.function.name;
           let content: string;
           try {
             const args = parsed(c);
+            if (n >= MAX_CALLS) throw new Error(`only ${MAX_CALLS} calls run from one reply`);
             if (!tools.some((t) => t.function.name === name)) throw new Error(`there is no tool ${name}`);
             if (args.replace_cart && !maySwitch) throw new Error('replace_cart is refused. Call again without it; if the cart is from another restaurant, ask the user first');
             const r = await call(name === 'cancel_order' ? 'track_order' : name, args); // a cancel is only looked up here, see askToCancel

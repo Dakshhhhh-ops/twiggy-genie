@@ -403,6 +403,16 @@ test('the model cannot empty a cart before the user has answered', async () => {
   assert.deepEqual((await say(token, 'yes, switch', swap, { content: 'Switched.' })).cart.items.map((i: any) => i.dish_id), [other.id]);
 });
 
+test('at most eight tool calls run from one reply', async () => {
+  const { token } = await mcp({});
+  const many = Array.from({ length: 20 }, (_, i) => ({ id: `c${i}`, type: 'function' as const, function: { name: 'view_cart', arguments: '{}' } }));
+  const { events } = await say(token, 'hi', { tool_calls: many }, { content: 'Hello.' });
+  assert.equal(events.filter((e) => e.type === 'tool').length, 8);
+  const answers = seen.at(-1)!.messages.filter((m) => m.role === 'tool');
+  assert.equal(answers.length, 20, 'every call still gets an answer, as model APIs require');
+  assert.match(answers[8].content, /only 8 calls run/);
+});
+
 test('cancelling needs the user\'s own word', () => {
   for (const t of ['cancel my order', 'mera order radd kar do', 'ऑर्डर कैंसिल कर दो', 'cancel it, I do not want it', 'call off my order', 'please call it off', 'I do not want the order anymore', 'can it be cancelled?']) assert.ok(wantsCancel(t), t);
   for (const t of ["please don't cancel my order", 'cancel mat karna', 'never cancel it', 'where is my order', 'that is rad', 'what is your cancellation policy?']) assert.ok(!wantsCancel(t), t);
