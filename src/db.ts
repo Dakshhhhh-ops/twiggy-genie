@@ -71,7 +71,8 @@ export async function openDb(url?: string): Promise<Db> {
   let db: Db;
   if (url) {
     // Time limits, so a database that hangs fails a request in seconds and does not hold it until the platform gives up.
-    const pool = new pg.Pool({ connectionString: url, max: 5, connectionTimeoutMillis: 10_000, statement_timeout: 15_000 });
+    // query_timeout is kept by this client. statement_timeout would be sent to the server at connect, and a connection pooler may refuse that.
+    const pool = new pg.Pool({ connectionString: url, max: 5, connectionTimeoutMillis: 10_000, query_timeout: 15_000 });
     pool.on('error', (e) => console.warn(`Idle database connection lost: ${e.message}`)); // the pool reconnects by itself
     db = {
       query: (t, p) => pool.query(t, p),
