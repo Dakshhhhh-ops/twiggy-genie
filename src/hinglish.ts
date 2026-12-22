@@ -6,7 +6,7 @@ const HINGLISH: [word: string, spellings: string][] = [
   ['kar do', '(?:kar|kr) ?(?:do|de|den|dein|dijiye|dijiyega|dena)|karo|कर ?(?:दो|दे|दें|दीजिए|दीजिये|देना)|करो'],
   ['kar do', '(?:bhej|mang[wv]a|manga|laga) ?(?:do|dijiye)|(?:भेज|मंगवा|मंगा|लगा) ?(?:दो|दीजिए|दीजिये)'],
   ['theek hai', '(?:th(?:ee|i)k|tee?k) (?:hai|h)|ठीक है'], ['bilkul', 'बिल्कुल|बिलकुल'], ['chalega', 'चलेगा'], ['abhi', 'अभी'],
-  ['order', 'ऑर्डर|आर्डर'], ['cancel', 'radd?|कैंसल|कैंसिल|कैन्सल|कैन्सिल|रद्द'], ['gluten allergy', 'co?eliac'], ['confirm', 'कन्फर्म|कंफर्म'],
+  ['order', 'ऑर्डर|आर्डर'], ['cancel', 'radd|rad(?= (?:kar|kr|ho))|कैंसल|कैंसिल|कैन्सल|कैन्सिल|रद्द'], ['gluten allergy', 'co?eliac'], ['confirm', 'कन्फर्म|कंफर्म'],
   ['se', 'से'], ['ke', 'के'], ['ki', 'की'], ['ka', 'का'], ['hai', 'hain|h|है|हैं'], ['ho', 'हो'], ['to', 'toh|तो'], ['aur', 'और'], ['ya', 'या'], ['bhi', 'भी'],
   ['hoon', 'hoo|hun?|हूं'], ['hum', 'ham|हम'], ['mujhe', 'mujhko|muje|मुझे|मुझको'], ['bahut', 'bohot|bahot|bhot|बहुत'],
   ['bina', 'bin|bagair|बिना|बगैर'], ['mana', 'मना'], ['chahiye', 'chaiye|chahie|चाहिए|चाहिये'], ['wala', 'wal[ie]|वाला|वाली|वाले'],

@@ -347,18 +347,26 @@ test('Genie cannot be talked past an allergy, and asks twice above ₹2,000', as
 });
 
 test('cancelling needs the user\'s own word', () => {
-  for (const t of ['cancel my order', 'mera order radd kar do', 'ऑर्डर कैंसिल कर दो', 'cancel it, I do not want it']) assert.ok(wantsCancel(t), t);
-  for (const t of ["please don't cancel my order", 'cancel mat karna', 'never cancel it', 'where is my order']) assert.ok(!wantsCancel(t), t);
+  for (const t of ['cancel my order', 'mera order radd kar do', 'ऑर्डर कैंसिल कर दो', 'cancel it, I do not want it', 'call off my order', 'please call it off', 'I do not want the order anymore', 'can it be cancelled?']) assert.ok(wantsCancel(t), t);
+  for (const t of ["please don't cancel my order", 'cancel mat karna', 'never cancel it', 'where is my order', 'that is rad', 'what is your cancellation policy?']) assert.ok(!wantsCancel(t), t);
+  assert.ok(!wantsCancel('cancel the second dosa', true) && wantsCancel('cancel my order', true), 'with dishes in the cart, only "order" means an order');
 });
 
-test('the model can cancel only when the user says so', async () => {
+test('the model can only suggest a cancel, and the user\'s next yes does it', async () => {
   const { token, call } = await mcp({});
   await call('add_to_cart', { dish_id: 'D0001' });
   const { order_id } = await call('place_order', { confirmation_id: (await call('preview_order')).confirmation_id });
   await say(token, 'hmm', use('cancel_order', { order_id }), { content: 'Hm?' });
   assert.equal((await call('track_order')).status, 'PLACED');
-  await say(token, 'cancel my order', use('cancel_order', { order_id }), { content: 'Cancelled.' });
+  const asked = await say(token, 'cancel my order', use('cancel_order', { order_id }), { content: 'Cancelled.' });
+  assert.equal(asked.text, 'Cancel your order from Chaat Hub 1 for ₹343? Reply yes to cancel it.');
+  await say(token, 'what is in it?', { content: 'A dosa.' });
+  await say(token, 'yes', { content: 'Yes to what?' });
+  assert.equal((await call('track_order')).status, 'PLACED', 'only the very next message counts');
+  await say(token, 'cancel my order', use('cancel_order', { order_id: 'made up' }), use('cancel_order', { order_id }));
+  assert.equal((await say(token, 'yes, cancel it')).text, 'Your order from Chaat Hub 1 for ₹343 is cancelled.');
   assert.equal((await call('track_order')).status, 'CANCELLED');
+  assert.match((await say(token, 'cancel my order', use('cancel_order', { order_id }))).text, /is already cancelled\./);
 });
 
 test('a false claim about an order never reaches the user', async () => {
