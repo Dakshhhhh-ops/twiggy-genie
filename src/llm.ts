@@ -29,7 +29,8 @@ export function createLlm(env: NodeJS.ProcessEnv = process.env): Llm {
             ...(model.includes('gpt-oss') && { reasoning_effort: 'low' }),
           }),
         });
-        if (res.status === 429) retryIn = Math.min(retryIn, Number(res.headers.get('retry-after') ?? Infinity));
+        const wait = parseFloat(res.headers.get('retry-after') ?? ''); // Seconds. A date or no header gives NaN, and then we do not wait for this model.
+        if (res.status === 429 && wait >= 0) retryIn = Math.min(retryIn, wait);
         if (!res.ok) throw new Error(`HTTP ${res.status} ${(await res.text()).slice(0, 200)}`);
         return { ...(await readStream(res, (d) => { started = true; onText(d); })), model };
       } catch (e) {

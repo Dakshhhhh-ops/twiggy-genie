@@ -92,3 +92,16 @@ test('an answer that was cut off for length is not used, and the next model answ
   const reply = await run();
   assert.deepEqual([reply.content, reply.tool_calls, reply.model], ['All good.', undefined, 'second']);
 });
+
+test('a quota that does not say in seconds when it refills is not tried again', async () => {
+  script = [fail(429, { 'retry-after': new Date(Date.now() + 5000).toUTCString() }), fail(429)];
+  await assert.rejects(run(), busy);
+  assert.equal(asked.length, 2);
+});
+
+test('a quota with a date does not hide another one that refills in a second', async () => {
+  script = [fail(429, { 'retry-after': '1' }), fail(429, { 'retry-after': new Date().toUTCString() }), stream(text('Hello'), DONE)];
+  const start = Date.now();
+  assert.equal((await run()).content, 'Hello');
+  assert.ok(Date.now() - start >= 1000);
+});
