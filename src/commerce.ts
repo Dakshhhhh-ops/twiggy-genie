@@ -157,6 +157,8 @@ export async function createCommerce(db: Db) {
       if (place && place.city !== user.city) return `${place.name} is in ${place.city} and does not deliver in ${user.city}.`;
       if (isCuisine && !restaurants.values().some((r) => r.city === user.city && r.is_open && serves(r))) return `There is no open ${input.cuisine} restaurant in ${user.city}.`;
       const unknown = words.filter((w) => !dishes.values().some((d) => searchText(d).includes(w)));
+      const foreign = unknown.filter((w) => /[^a-z0-9_]/.test(w));
+      if (foreign.length) return `The words "${foreign.join('", "')}" were not understood. Search again with the dish name in English letters, for example "paneer" or "dosa".`;
       if (unknown.length) return `No dish or restaurant has "${unknown.join('", "')}" in its name. If that describes a mood or a meal, search again without it.`;
       const reasons = [
         blocked && `${blocked} matching dishes break the user's diet or allergens`,

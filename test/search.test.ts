@@ -135,3 +135,14 @@ test('a cuisine is matched by whole words', async () => {
   assert.deepEqual(await byCuisine('Chinese food'), open((c) => c === 'Chinese'));
   assert.deepEqual(await byCuisine('in'), open(() => true), '"in" is not part of "Chinese"');
 });
+
+test('Hindi words are understood, or the search says they were not', async () => {
+  const { search } = await client();
+  finds(await search('मुझे शाकाहारी biryani चाहिए'), 'Mumbai', (d) => named('biryani')(d) && d.veg_type === 'veg', 'vegetarian');
+  finds(await search('biryani, अंडा नहीं'), 'Mumbai', (d) => named('biryani')(d) && !d.allergens.includes('egg'), 'no egg');
+  for (const q of ['पनीर', 'मुझे पनीर चाहिए', '१० पनीर', 'paneer डोसा']) {
+    const r = await search(q);
+    assert.deepEqual(r.restaurants, [], q);
+    assert.match(r.note, /not understood.*English letters/, q);
+  }
+});
