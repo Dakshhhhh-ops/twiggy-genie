@@ -229,7 +229,7 @@ function saveOffer() {
       refocus(box.firstChild);
     }), box); },
   },
-  el('p', { textContent: 'This saves your messages, Genie\'s replies, and your diet, allergies, city and budget. Your email, address and phone numbers are removed and your account id is not kept, but other things you typed, such as a name, stay. Your first message may become a public test case.' }),
+  el('p', { textContent: 'This saves your messages (up to the last 12), Genie\'s replies, and your diet, allergies, city and budget. We try to remove your email, payment ids, long numbers such as phone numbers, and your saved address or parts of it. A name, another address, or something written in an unusual way can stay, so check your messages first. Your account id is not stored with it. Your messages may become a public test case.' }),
   note,
   el('div', { className: 'actions' },
     el('button', { className: 'primary', textContent: 'Save this chat' }),

@@ -118,6 +118,7 @@ test('eval results are served as saved, and a missing file is said plainly', asy
     assert.deepEqual(shown.headline[0], ['Intents run', '1 of 40']);
     assert.deepEqual(shown.failures, [['4. something nice (Delhi)', 'did not ask']]);
     assert.deepEqual(shown.answers, [['4. something nice', 'Fail', 'Hi']]);
+    assert.ok(!JSON.stringify(shown).includes('"y"'), 'the tool calls are not published');
     writeFileSync(file, '[{');
     await assert.rejects(evalResults(file), 'a damaged file is an error, not "not published"');
   } finally { rmSync(dir, { recursive: true }); }
