@@ -7,7 +7,7 @@ import { wantsIdeas, type createIdeas } from './ideas.ts';
 import type { ChatMessage, Llm } from './llm.ts';
 import { buildMcpServer } from './mcp.ts';
 import { plain } from './hinglish.ts';
-import { ALLERGENS, AppError, foodsNamed, requestLog, rupees, statedLimits, stricter, unclearFoods, unlabelled, type Allergen, type Limits } from './rules.ts';
+import { ALLERGENS, AppError, foodsNamed, rejects, requestLog, rupees, statedLimits, stricter, unclearFoods, unlabelled, type Allergen, type Limits } from './rules.ts';
 
 export type Emit = (event: { type: string; [k: string]: unknown }) => void;
 /** The question code asked last. Only the very next message can answer it, and code reads that answer. */
@@ -55,9 +55,11 @@ export function isNo(text: string) {
 
 /** The answer to "keep it out, or do you want it?". Null when the message is about something else. */
 export function foodAnswer(text: string, food: Allergen): 'avoid' | 'want' | null {
-  if (foodsNamed(text).includes(food) && !unclearFoods(text, []).includes(food)) return 'want'; // "I want peanut"
-  const said = plain(text).trim();
-  if (/\b(?:don't|dont|do not|no need to) (?:keep|leave|avoid|remove)\b|\b(?:no|not) allergy\b/.test(said)) return 'want';
+  const said = plain(text).trim(), named = foodsNamed(text).includes(food);
+  if (/\b(?:don't|dont|do not|no need to) (?:(?:keep|leave|take) (?:\w+ ){0,3}(?:out|away|off)|avoid|remove|exclude)\b|\b(?:no|not) allergy\b/.test(said)) return 'want';
+  // Anything said against the food is a no, before any "want" is looked for: "don't include it", "I want it gone", "my son can't eat it".
+  if (rejects(text) && (named || /\b(?:it|them|that|this|those|these|both)\b/.test(said))) return 'avoid';
+  if (named && !unclearFoods(text, []).includes(food)) return 'want'; // "I want peanut"
   if (/\b(?:keep|leave|take) (?:\w+ ){0,3}(?:out|away|off)\b|\b(?:avoid|remove|exclude|skip|without|don't want|dont want|do not want) (?:it|them|that|this|both)\b|^(?:avoid|remove|exclude|skip)\b|\ballergy\b/.test(said)) return 'avoid';
   if (isYes(text) || isNo(text) || /^nahi chahiye\b/.test(said)) return 'avoid'; // a bare yes or no could mean either, so the safe one
   if (/\b(?:want|love|like|include|keep|add) (?:it|them|that|this|both)\b|\b(?:it|that|they|them)(?:'s| is| are|'re)? (?:fine|ok|okay)\b|^(?:want|chahiye)[.!]?$/.test(said)) return 'want';
@@ -107,6 +109,9 @@ function needsTheTruth(text: string, statuses: string[]) {
 }
 /** Beside a preview, code prints the price, the allergens and the question. The model's own version of them could be wrong, so it is dropped. */
 const CODE_SAYS_IT = /\?|₹|(?:\b|\d)rs\b|\breply\b|\bsay (?:yes|haan)\b|\bconfirm|\blet me know\b|^\s*note:|\bsafe\b|\bfree (?:of|from)\b|[- ]free\b|\b(?:has|have|contains?|with) (?:no|zero)\b|(?:\bnot|n't) (?:contain|have|include)\b|\bwithout\b|\ballergy\b|\ballergen/;
+/** The one kind of safety sentence worth keeping: it warns and promises nothing. "Twiggy cannot check for mustard." */
+const WARNS = /\b(?:cannot|can't|cant|could not|unable to|not able to) (?:check|verify|guarantee|promise|be sure|say)\b|\bnot labell?ed\b|\bno label/;
+const warning = (s: string) => WARNS.test(plain(s)) && !/[?₹]/.test(s);
 const sentences = (text: string) => text.split(/(?<=[.!?।])\s+|\n+/).map((s) => s.trim()).filter(Boolean);
 
 /** Streams whole sentences only, and only those that `allowed` lets through, so the screen never shows something that the final message drops.
@@ -219,7 +224,7 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm, ideas: ReturnType<
     const note = cannotCheck + noted(account, chat.limits, limits);
     chat.limits = limits;
     const user: User = { ...account, limits: { ...limits, diet: stricter(account.diet, limits.diet) } };
-    const unclear = unclearFoods(text, [...user.allergens, ...limits.allergens, ...(limits.wanted ?? [])]);
+    const unclear = unclearFoods(text, [...user.allergens, ...limits.allergens, ...(rejects(text) && request === text ? [] : limits.wanted ?? [])]); // "I want it" does not outlive "peanuts are poison to my daughter"
 
     const table = await shop.tables.hosting(user);
     // The model writes seat numbers. The person reads the names behind them, taken from the open table or from the latest tool result.
@@ -247,7 +252,8 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm, ideas: ReturnType<
     };
 
     // Emptying a cart needs the user's word: the server refused a second restaurant in an earlier turn, and this message is what they said to it.
-    const maySwitch = chat.messages.some((m) => m.role === 'tool' && m.content.includes('"error":"different_restaurant"'));
+    const maySwitch = !/^\s*(?:no|nope|nahi|mat|keep|don't|dont|do not)\b/.test(plain(text)) // "no, keep my lemon rice"
+      && chat.messages.some((m) => m.role === 'tool' && m.content.includes('"error":"different_restaurant"'));
     chat.messages.push({ role: 'user', content: text });
     let failure: unknown, saved = false;
     try {
@@ -325,7 +331,7 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm, ideas: ReturnType<
       /** The one filter for the model's sentences, used while streaming and for the final message. */
       const allowed = (s: string) => {
         const order = preview ?? changed; // a changed cart will end in a preview
-        return honest(s) && !(order && (CODE_SAYS_IT.test(plain(s)) || s.includes(order.restaurant_name)));
+        return honest(s) && !(order && ((CODE_SAYS_IT.test(plain(s)) && !warning(s)) || s.includes(order.restaurant_name)));
       };
       for (let step = 0; step < MAX_STEPS; step++) {
         const history = chat.messages.map((m) => ('shown' in m ? { role: m.role, content: m.content } : m)); // without what only the person read

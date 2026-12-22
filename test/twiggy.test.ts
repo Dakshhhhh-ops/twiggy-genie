@@ -306,8 +306,36 @@ test('an allergy in the next sentence, or to something made of the food, is a li
   ]) assert.equal(statedLimits(t, { allergens: [] }).allergens.join(), want, t);
 });
 
+test('a wish for a food and a word against it in one message is asked about, not guessed', () => {
+  for (const [t, food] of [['I want peanut chikki but I am allergic', 'peanut'], ['cashew curry, but my wife is allergic', 'tree_nut'], ['I love peanuts but my kid is allergic', 'peanut'], ['egg fried rice. My wife is allergic to it', 'egg'],
+    ['I need peanuts kept away', 'peanut'], ['get peanuts out of my order', 'peanut'], ['I want eggs removed', 'egg'], ['I need dairy excluded', 'dairy'], ['I love peanuts, sadly they send me to hospital', 'peanut']] as const)
+    assert.ok([...statedLimits(t, { allergens: [] }).allergens, ...unclearFoods(t, [])].includes(food), t);
+  for (const t of ['show me egg dishes', 'any egg dishes?', 'egg biryani please', 'egg biryani, I am allergic to peanuts']) assert.deepEqual(unclearFoods(t, ['peanut']), [], t);
+  for (const [t, want] of [['I have a mustard allergy, get me a dosa', 'mustard'], ['sesame allergy', 'sesame'], ['तिल से एलर्जी है', 'तिल'], ['my wife is allergic', ''], ['I have a severe allergy', '']] as const) assert.equal(unlabelled(t).join(), want, t);
+  for (const t of ['vegetarian here, get me biryani', 'I gave up meat, get me dinner', 'nonveg mat dena']) assert.equal(statedLimits(t, { allergens: [] }).diet, 'veg', t);
+});
+
+test('a food the user rejects is never ordered, and an honest warning beside a preview is kept', async () => {
+  const rice = pick((d) => d.name.startsWith('Lemon Rice')), add = use('add_to_cart', { dish_id: rice.id });
+  const no = await mcp({});
+  await say(no.token, 'does lemon rice have peanuts?');
+  const kept = await say(no.token, "don't include it", add, { content: 'It has peanut.' });
+  assert.deepEqual(kept.cart.items, []);
+  const later = await mcp({});
+  await say(later.token, 'does lemon rice have peanuts?');
+  await say(later.token, 'I want it', { content: 'Okay.' });
+  assert.match((await say(later.token, 'peanuts are poison to my daughter, get lemon rice for her', add)).text, /^You mentioned peanut/, 'an earlier wish does not last');
+  const warned = await mcp({});
+  const beside = await say(warned.token, 'a dosa please', use('add_to_cart', { dish_id: 'D0001' }), { content: 'Twiggy cannot check for mustard. It is safe for you.' });
+  assert.match(beside.text, /cannot check for mustard/);
+  assert.doesNotMatch(beside.text, /safe for you/);
+});
+
 test('the answer about a food is read by code', () => {
   for (const t of ['keep it out', 'Keep peanut out please', "I don't want it", 'yes', 'no', 'avoid it', 'I am allergic', 'nahi chahiye', 'haan']) assert.equal(foodAnswer(t, 'peanut'), 'avoid', t);
+  // Said against the food in any way, it is never a wish.
+  for (const t of ["don't include it", 'do not add it', 'never include it', 'I want it out', 'I want it gone', 'I want it removed', "I don't like it", 'I would never want it', "my son can't eat it", 'it will kill me', 'I want peanuts gone'])
+    assert.equal(foodAnswer(t, 'peanut'), 'avoid', t);
   for (const t of ['I want it', 'I want peanuts', "it's fine", "don't keep it out", 'I am not allergic', 'chahiye']) assert.equal(foodAnswer(t, 'peanut'), 'want', t);
   for (const t of ['I want a dosa instead', 'where is my order', 'no, get me a dosa', 'what is it?']) assert.equal(foodAnswer(t, 'peanut'), null, t);
 });

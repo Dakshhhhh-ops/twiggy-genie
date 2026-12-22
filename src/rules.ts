@@ -126,9 +126,11 @@ const ABOUT_ALLERGY = /\ballergy\b|\bmakes? me(?:in)? (?:\w+ )?(?:sick|ill|unwel
 const WANTED = /\b(?:love|can (?:eat|have)) (?:some |an? |the )?@\w+|@\w+ (?:is |are |hai )?(?:fine|ok|okay|chalega)\b|@\w+ (?:fried )?(?:biryani|curry|rice|rolls?|fry|masala|noodles|manchurian|thali|paratha|upma|dosa|salad|chaat|brownie|cake|chikki|custard|tikka|bowl)\b/g;
 
 /** The person clearly asks for the food: "I want eggs", "prawns please", "anda chahiye". Used only to decide whether to ask. */
-const WISH = /\b(?:love|like|want|craving|need|get|give|bring|order|add|extra)(?: to (?:eat|have|try))? (?:(?:some|an?|the|me(?:in)?|us|\d+|boiled|fried|more) )*@\w+|@\w+ (?:bhi )?(?:please|chahiye|kar do|dalna|wala \w+)\b/g;
-/** With one of these beside it, even a dish name is not a clear wish: "don't give me peanut chikki". */
-const REJECTS = /\b(?:nahi|mat|never|\w+n't|dont|cant|wont|cannot|(?:do|did|can|could|should|would|will|must) not|no more|without|bina|avoid|stop|die|kill\w*|poison\w*|ill|sick|mar)\b/;
+const WISH = /\b(?:love|like|want|craving|need|get|give|bring|order|add|extra)(?: to (?:eat|have|try))? (?:(?:some|an?|the|me(?:in)?|us|\d+|boiled|fried|more) )*@\w+|@\w+ (?:bhi )?(?:please|chahiye|kar do|dalna|wala \w+)\b|\bshow (?:me(?:in)? )?(?:some |any )?@\w+|@\w+ (?:dish(?:es)?|items?|options?)\b/g;
+/** With one of these beside it, even a dish name is not a clear wish: "don't give me peanut chikki", "I want eggs removed". */
+const REJECTS = /\b(?:nahi|mat|never|\w+n't|dont|cant|wont|cannot|(?:do|did|can|could|should|would|will|must) not|no more|without|bina|avoid|stop\w*|die|kill\w*|poison\w*|ill|sick|mar|out|away|gone|off|remov\w*|exclud\w*|nowhere|zero)\b/;
+/** The message speaks against the food in some way, so it is never read as a wish for it. */
+export const rejects = (text: string) => REJECTS.test(plain(text));
 
 const HINDI_BUDGET = /(?<![\d:.,])(\d[\d,]{2,}|\d+(?=\s*rs)|(?<=₹\s*)\d+)\s*(?:rs\.?\s*)?(?:ke (?:andar|under|neeche|niche)|se (?:kam|neeche|niche|zyada (?:nahi|mat|na))|tak|max(?:imum)?|or less|ka budget|(?<=rs\.? )mein)(?!\w)/;
 const BUDGET = /(?<!\b(?:ke|not) )(?:\b(?:under|below|within|less than|cheaper than|(?:not|no) (?:more than|above|over)|at most|up ?to|max(?:imum)?|budget(?: is| of| hai)?(?: around| about)?|between (?:₹|rs\.? )?\d[\d,]* (?:and|to|aur))|<=?)\s*(?:₹|rs\.?|inr)?\s*(\d[\d,]+)(?![\d,]|\s*(?:min|sec|km|m\b|met(?:er|re)|star|hour|ghant|k?cal|g\b|gram|dish|item|plate|piece|people|person))/;
@@ -144,7 +146,9 @@ const VEG = [
   `^(?:only |pure )?veg(?:etarian)?(?: food)?(?: please)?[.!]?$`, // the whole message is "veg please"
   `\\b(?:no|without|avoid|(?:don't|dont|do not|can't|cant|cannot|never) (?:eat|have|want)) (?:any )?nonveg\\b`,
   `(?<!\\bnot (?:an? )?)\\bvegan\\b`,
-  `\\bveg(?:etarian)? hoon\\b`,
+  `\\bveg(?:etarian)? (?:hoon|here)\\b`,
+  `\\b(?:gave|given|give|giving) up (?:eating )?nonveg\\b|\\b(?:stopped|quit) eating nonveg\\b|\\bquit nonveg\\b`,
+  `\\bnonveg mat\\b|\\bbina nonveg\\b|\\bveg (?:khana|food) chahiye\\b`,
   `\\bhum(?: log| sab)? (?:pure |shuddh )?veg(?:etarian)? hai\\b`,
   `\\bveg(?:etarian)? (?:hi )?khata\\b(?! ho\\b)`,
   `\\bnonveg (?:bilkul |bhi )?nahi(?: (?:khata|chahiye|chalega)\\b|(?=\\s*(?:$|[.,!;])))`, // aaj mangalwar hai, nonveg nahi
@@ -199,7 +203,7 @@ export function statedLimits(text: string, before: Limits): Limits {
 /** Every food we label that a message names, whatever it says about it. */
 export const foodsNamed = (text: string) => marked(mark(plain(text)));
 
-const NOT_A_FOOD = new Set('a an any all the both my some many most few certain anything everything nothing something food foods it that this these those cheez kuch kisi'.split(' '));
+const NOT_A_FOOD = new Set('i m s re im am is are was be been very so also really highly slightly quite not no severe bad serious strong known food have has with got wife husband son daughter kid mein mujhe hai a an any all the both my some many most few certain anything everything nothing something food foods it that this these those cheez kuch kisi'.split(' '));
 /** Foods a message calls an allergy that no dish is labelled for: "allergic to sesame and peanuts" gives ["sesame"].
  *  We cannot keep such a food out of an order, so the agent says that plainly instead of going on as if it could. */
 export function unlabelled(text: string): string[] {
@@ -208,7 +212,8 @@ export function unlabelled(text: string): string[] {
     // After a comma the next word is part of the list only if the list goes on or ends there: "allergic to sesame, get me a dosa" names one food.
     ...[...sentence.matchAll(/\ballergy (?:to|of|from|:)\s*(@?\w+(?:\s*(?:\band\b|\bor\b|\baur\b|&)\s*@?\w+|\s*,\s*@?\w+(?=\s*(?:$|,|\band\b|\bor\b|\baur\b|&)))*)/g)]
       .flatMap(([, list]) => list.split(/\s*(?:,|\band\b|\bor\b|\baur\b|&)\s*/)),
-    ...[...sentence.matchAll(/(?<![@\w])(\w+) (?:se|ki|ka) allergy\b(?! (?:hai )?nahi)/g)].map(([, word]) => word), // til se allergy hai
+    ...[...sentence.matchAll(/(?<![@\p{L}\p{M}\w])([\p{L}\p{M}\w]+) (?:se|ki|ka|से|की|का) allergy(?![\p{L}\w])(?! (?:hai )?nahi)/gu)].map(([, word]) => word), // til se allergy hai
+    ...[...sentence.matchAll(/(?:^\s*|\b(?:have|has|got|with|an?|my) )(\w+) allergy\b(?! (?:to|of|from)\b)/g)].map(([, word]) => word), // I have a mustard allergy
   ]);
   return [...new Set(found)].filter((word) => word && !word.startsWith('@') && !NOT_A_FOOD.has(word));
 }
@@ -219,6 +224,8 @@ export function unlabelled(text: string): string[] {
  */
 export function unclearFoods(text: string, settled: string[]): Allergen[] {
   const t = plain(text), ok = dietIn(t) === 'eggetarian' ? [...settled, 'egg'] : settled; // "I eat eggs but no meat" is clear about eggs
-  const parts = mark(t).split(/[.!?;,]+|\bbut\b/).map((part) => (REJECTS.test(part) ? part : part.replace(WANTED, ' ').replace(WISH, ' ')));
+  // "I want peanut chikki but I am allergic": an allergy to a food we could not read. Then no wish in the message is clear.
+  const allergyUnread = ABOUT_ALLERGY.test(t) && !NO_ALLERGY.test(t) && !statedLimits(text, { allergens: [] }).allergens.length && !unlabelled(text).length;
+  const parts = mark(t).split(/[.!?;,]+|\bbut\b/).map((part) => (allergyUnread || REJECTS.test(part) ? part : part.replace(WANTED, ' ').replace(WISH, ' ')));
   return marked(parts.join('.')).filter((a) => !ok.includes(a));
 }
