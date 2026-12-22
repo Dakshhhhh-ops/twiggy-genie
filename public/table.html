@@ -5,6 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Eat together, Twiggy</title>
   <meta name="description" content="One restaurant that is safe for everyone at the table.">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Eat together with Twiggy">
+  <meta property="og:description" content="Say what you eat. Twiggy finds one restaurant that is safe for everyone at the table.">
+  <meta name="twitter:card" content="summary">
+  <meta name="theme-color" content="#eef4f1">
   <meta name="referrer" content="no-referrer">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%230b6b4f'/><path d='M7 15h18a9 9 0 0 1-18 0z' fill='%23ffd23f'/></svg>">
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -14,9 +19,11 @@
   <script type="module" src="table.js"></script>
 </head>
 <body>
+  <noscript><p>Twiggy needs JavaScript. Please turn it on and load this page again.</p></noscript>
+  <p id="news" class="sr-only" role="status"></p>
   <main id="table-page">
     <header><a href="/"><strong>Twiggy</strong></a><button id="share" hidden>Share link</button></header>
-    <section id="plan" aria-live="polite"><h1>Finding your table</h1></section>
+    <section id="plan"><h1>Finding your table</h1></section>
     <form id="seat" hidden>
       <h2 id="seat-title">Take a seat</h2>
       <p class="quiet">The table sees your name and your dish. Your diet, allergies and budget are not shown, but others may guess some of what you eat from the dish.</p>

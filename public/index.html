@@ -4,7 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Twiggy: order food by saying what you want</title>
-  <meta name="description" content="Order food by saying what you want. Your diet and allergies are always respected.">
+  <meta name="description" content="Say what you feel like eating. Twiggy checks every dish against your diet and allergies, and orders only when you say yes. A demo: no payment, no delivery.">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Twiggy: order food by saying what you want">
+  <meta property="og:description" content="Chat with Genie, or connect any AI assistant over MCP. Every dish is checked against your diet and allergies.">
+  <meta name="twitter:card" content="summary">
+  <meta name="theme-color" content="#eef4f1">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%230b6b4f'/><path d='M7 15h18a9 9 0 0 1-18 0z' fill='%23ffd23f'/></svg>">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -13,11 +18,13 @@
   <script type="module" src="app.js"></script>
 </head>
 <body>
+  <noscript><p>Twiggy needs JavaScript. Please turn it on and load this page again.</p></noscript>
+  <p id="news" class="sr-only" role="status"></p>
   <p id="approval-news" class="sr-only" role="alert"></p>
   <section id="approval" aria-label="Order waiting for your approval"></section>
 
   <main id="load-error" hidden>
-    <h1>Could not load. Try again.</h1>
+    <h1 id="load-error-title" tabindex="-1">Could not load. Try again.</h1>
     <p class="lead">You are still logged in. Your cart and orders are safe.</p>
     <button type="button" class="primary" id="retry">Try again</button>
   </main>
@@ -78,9 +85,9 @@
     <p class="aside first-visit"><a href="break.html">Try to break Genie</a>: ask for food it must refuse, and see which rule stops you.</p>
   </main>
 
-  <div id="shop" hidden>
+  <main id="shop" hidden>
     <header>
-      <strong>Twiggy</strong>
+      <h1 id="shop-title" tabindex="-1">Twiggy</h1>
       <button id="who" title="Edit your food profile"></button>
       <button id="friends">Order with friends</button>
       <button id="open-assistants">Assistants</button>
@@ -101,7 +108,7 @@
         </ol>
         <button type="button" id="hide-tour">Hide this list</button>
       </details>
-      <div id="log" role="log" aria-live="polite" tabindex="0"></div>
+      <div id="log" role="log" aria-live="off" aria-label="Messages" tabindex="0"></div>
       <div id="ideas"></div>
       <form id="composer">
         <input id="message" aria-label="Message" maxlength="1000" autocomplete="off" placeholder="Spicy food under ₹300">
@@ -112,15 +119,15 @@
       </form>
       <div id="voice">
         <span id="voice-status" role="status"></span>
-        <select id="voice-lang" aria-label="Language you speak" hidden><option value="en-IN">English, Hinglish</option><option value="hi-IN">हिन्दी</option></select>
+        <select id="voice-lang" aria-label="Language you speak" hidden><option value="en-IN">English, Hinglish</option><option value="hi-IN" lang="hi">हिन्दी</option></select>
         <label id="read-aloud" hidden><input type="checkbox"> Read replies aloud</label>
       </div>
     </section>
     <aside>
-      <section id="cart" aria-label="Your cart" aria-live="polite"></section>
-      <section id="tracker" aria-label="Your order" aria-live="polite"></section>
+      <section id="cart" aria-label="Your cart"></section>
+      <section id="tracker" aria-label="Your order"></section>
     </aside>
-  </div>
+  </main>
 
   <dialog id="assistants" aria-labelledby="assistants-title">
     <h2 id="assistants-title">Connect an assistant</h2>
@@ -130,12 +137,12 @@
       <label class="check"><input type="checkbox" id="ask-first"> Ask me before an assistant orders</label>
       <form id="connect">
         <label for="assistant-name">Name</label>
-        <input id="assistant-name" required maxlength="40" autocomplete="off" placeholder="My laptop assistant">
+        <input id="assistant-name" name="name" required maxlength="40" autocomplete="off" placeholder="My laptop assistant">
         <fieldset class="limits">
           <legend>Limits, all optional</legend>
           <div class="pair">
-            <label>Most it may spend in a day (₹) <input id="max-day" type="number" min="1" max="100000" step="1" inputmode="numeric" placeholder="No limit"></label>
-            <label>Works until <input id="until" type="date"></label>
+            <label>Most it may spend in a day (₹) <input id="max-day" name="max_day" type="number" min="1" max="100000" step="1" inputmode="numeric" placeholder="No limit"></label>
+            <label>Works until <input id="until" name="until" type="date"></label>
           </div>
           <details id="choose-restaurants">
             <summary>Only from these restaurants</summary>

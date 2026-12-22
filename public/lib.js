@@ -1,6 +1,7 @@
 /** Builds elements with textContent, so text from the server, a friend or the model can never become HTML. */
 export function el(tag, props = {}, ...children) {
   const node = Object.assign(document.createElement(tag), props);
+  if (/[\u0900-\u097f]/.test(props.textContent)) node.lang = 'hi'; // so a screen reader reads Hindi letters with a Hindi voice
   node.append(...children);
   return node;
 }
@@ -27,7 +28,21 @@ const FIELD_ERRORS = {
   email: 'Write a full email address, such as name@example.com.', password: 'The password needs at least 8 characters.',
   name: 'The name needs 1 to 40 letters.', max_day: 'The most for a day must be a whole number from ₹1 to ₹1,00,000.', until: 'The last day must be in the future.',
 };
-const fieldsIn = (message = '') => [...message.matchAll(/→ at (\w+)/g)].map(([, field]) => field);
+const FIELDS_OF = { bad_login: ['email', 'password'], email_taken: ['email'] }; // error code -> the fields it is about
+/** Shows a form's error, or clears it, and ties it to the fields it is about. */
+export function showFormError(form, node, err) {
+  node.textContent = err?.message ?? '';
+  for (const field of form.elements) { field.removeAttribute('aria-invalid'); field.removeAttribute('aria-describedby'); }
+  const wrong = (err?.fields ?? []).map((name) => form.elements[name]).filter((field) => field instanceof Element);
+  for (const field of wrong) { field.setAttribute('aria-invalid', 'true'); field.setAttribute('aria-describedby', node.id); }
+  wrong[0]?.focus();
+}
+/** When the button that was used is gone, the keyboard focus goes to what came in its place. */
+export function refocus(node) {
+  if (document.activeElement !== document.body) return;
+  if (node.tabIndex < 0) node.tabIndex = -1;
+  node.focus({ preventScroll: true });
+}
 
 /** One request. Every failure becomes an error with a sentence for a person, and the HTTP status when there was an answer. */
 export async function request(path, { method = 'GET', body, headers, signal } = {}) {
@@ -39,8 +54,10 @@ export async function request(path, { method = 'GET', body, headers, signal } = 
   });
   if (res.ok) return res;
   const { message = 'Twiggy could not be reached. Please try again.', ...data } = await res.json().catch(() => ({}));
-  const fields = fieldsIn(message), known = fields.map((f) => FIELD_ERRORS[f]).filter(Boolean).join(' ');
-  const text = known || (message.startsWith('✖') ? 'Something in this form is not right. Please check it.' : forPerson(message) || 'That did not work. Please try again.');
+  const fields = FIELDS_OF[data.error] ?? [...message.matchAll(/→ at (\w+)/g)].map(([, field]) => field);
+  const text = message.startsWith('✖')
+    ? fields.map((f) => FIELD_ERRORS[f]).filter(Boolean).join(' ') || 'Something in this form is not right. Please check it.'
+    : forPerson(message) || 'That did not work. Please try again.';
   throw Object.assign(new Error(text), data, { fields, status: res.status });
 }
 /** Runs `work` with its button switched off, so a double click cannot send the same request twice. */
@@ -49,7 +66,7 @@ export async function once(button, work) {
   button.disabled = true;
   try { await work(); } finally {
     button.disabled = false;
-    if (document.activeElement === document.body) button.focus(); // switching it off took the keyboard focus away
+    if (button.isConnected) refocus(button); // switching it off took the keyboard focus away
   }
 }
 /** Server-sent events, read with fetch so that tokens stay in headers and out of the URL. */
@@ -64,4 +81,4 @@ export async function* events(res) {
 /** The checks the server ran for this exact cart, shown next to every yes. The text comes from server code, not the model.
  * On a small screen they start closed, so that the dish, the address and the allergens stay in view above the button. */
 export const checkList = (checks = []) => (checks.length ? el('details', { className: 'checks', open: !matchMedia('(max-width: 820px), (max-height: 500px)').matches },
-  el('summary', { textContent: 'Checked by Twiggy for this cart' }), el('ul', {}, ...checks.map((c) => el('li', { textContent: tidyAmounts(c) })))) : '');
+  el('summary', { textContent: 'Checked by Twiggy for this cart' }), el('ul', {}, ...checks.map((c) => el('li', { textContent: tidyAmounts(c), className: /none set|asked twice/.test(c) ? 'plain' : '' })))) : '');

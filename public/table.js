@@ -1,4 +1,4 @@
-import { STAGES, checkList, el, events, forPerson, once, request, rupees, tidyAmounts } from './lib.js';
+import { STAGES, checkList, el, events, forPerson, once, refocus, request, rupees, showFormError, tidyAmounts } from './lib.js';
 
 const $ = (id) => document.getElementById(id);
 const code = location.hash.slice(1).toUpperCase(); // after the #, so it is never sent to a server in the address
@@ -18,7 +18,11 @@ const url = `/api/tables/${encodeURIComponent(code)}`;
 const people = (n) => (n === 1 ? '1 person' : `${n} people`);
 const safeFor = (n) => (n === 1 ? 'Safe for you' : n === 2 ? 'Safe for both of you' : `Safe for all ${n} of you`);
 
+/** After a step, the keyboard focus goes to the question that appeared, or to the heading. */
+const moveOn = () => refocus($('plan').querySelector('.ask p') ?? $('plan').querySelector('h1'));
+
 function show(t) {
+  const reading = $('plan').contains(document.activeElement); // someone else's change also redraws the plan
   const changed = !shown || t.version !== shown.version;
   shown = t;
   const alone = t.you_are_host && t.people.length === 1 && !t.order; // then sharing the link is the next step, not ordering
@@ -52,6 +56,9 @@ function show(t) {
     ...(t.problem ? [el('details', {}, el('summary', { textContent: `${t.problem.checked} restaurants checked, none works` }), working(t.problem))] : []),
     ...(t.you_are_host && plan ? [hostButtons(t, alone)] : !t.you_are_host && plan ? [el('p', { className: 'quiet', textContent: 'The host places the order when everyone is ready.' })] : []),
     el('p', { id: 'order-error', role: 'alert' }));
+  if (reading) moveOn();
+  const news = `${$('plan').querySelector('h1').textContent}. ${$('plan').querySelector('.lead').textContent}`;
+  if ($('news').textContent !== news) $('news').textContent = news; // read out by screen readers
 }
 const canRemove = (t, id) => (t.you_are_host ? id !== t.you.id : id === t.you?.id);
 const working = (r) => el('p', { textContent: [
@@ -68,6 +75,7 @@ function hostButtons(t, alone) {
 const attempt = (run) => async (e) => {
   e.target.disabled = true;
   try { await run(); } catch (err) { asking = null; show(shown); $('order-error').textContent = err.message; }
+  moveOn();
 };
 const review = attempt(async () => {
   const p = await (await api(`${url}/preview`, { method: 'POST' })).json();
@@ -84,6 +92,7 @@ const remove = (button, id) => once(button, async () => {
   await api(`${url}/people/${id}`, { method: 'DELETE' });
   if (id === shown.you?.id) { localStorage.removeItem(`table-${code}`); localStorage.removeItem(`table-${code}-foods`); key = null; }
   show(await (await api(url)).json());
+  moveOn();
 }).catch((err) => { $('order-error').textContent = err.message; });
 
 // Your seat
@@ -101,7 +110,7 @@ $('seat').addEventListener('input', () => { editing = true; });
 $('seat').addEventListener('submit', (e) => {
   e.preventDefault();
   const f = new FormData(e.target);
-  $('seat-error').textContent = '';
+  showFormError(e.target, $('seat-error'));
   once($('save'), async () => {
     const foods = Object.fromEntries([...f].filter(([k]) => k.startsWith('food:')).map(([k, v]) => [k.slice(5), v]));
     const body = { name: f.get('name'), craving: f.get('craving'), diet: f.get('diet'), budget: Number(f.get('budget')) || null, allergens: f.getAll('allergens'), foods };
@@ -110,10 +119,11 @@ $('seat').addEventListener('submit', (e) => {
     if (r.key) localStorage.setItem(`table-${code}`, key = r.key);
     editing = false;
     show(await (await api(url)).json());
+    moveOn();
     $('plan').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
   }).catch((err) => {
     if (err.error === 'check_foods') return askFoods(err.foods);
-    $('seat-error').textContent = err.message;
+    showFormError(e.target, $('seat-error'), err);
   });
 });
 /** A wish is free text, so the server asks instead of guessing: "peanuts could kill me" and "peanut chikki" both name peanut. */

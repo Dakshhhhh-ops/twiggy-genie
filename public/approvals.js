@@ -1,5 +1,5 @@
 // Orders that an outside assistant asked for: the request card, and the dialog that connects assistants.
-import { once, rupees, tidyAmounts } from './lib.js';
+import { once, rupees, showFormError, tidyAmounts } from './lib.js';
 
 const $ = (id) => document.getElementById(id);
 const day = (iso) => new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
@@ -132,8 +132,8 @@ export function setUpApprovals({ el, api, json, events, checkList, onOrder, onCh
     list(all);
   };
   async function attempt(work) {
-    $('assistants-error').textContent = '';
-    try { await work(); } catch (err) { $('assistants-error').textContent = err.message; }
+    showFormError($('connect'), $('assistants-error'));
+    try { await work(); } catch (err) { showFormError($('connect'), $('assistants-error'), err); }
   }
 
   let guest = true;
