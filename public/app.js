@@ -166,6 +166,30 @@ async function greet() {
     ...dishes.map((text) => el('button', { type: 'button', textContent: text, onclick: () => send(text) })));
 }
 
+/** Opt-in: someone who thinks Genie got it wrong can save the chat as a test case. Nothing is sent before the tap on Save. */
+function saveOffer() {
+  const box = el('div', { className: 'save-chat' });
+  const note = el('input', { maxLength: 300, placeholder: 'What went wrong? (optional)', ariaLabel: 'What went wrong' });
+  const form = el('form', {
+    hidden: true,
+    onsubmit: (e) => { e.preventDefault(); attempt(async () => {
+      await json('/api/chat/save', { method: 'POST', body: { note: note.value } });
+      box.replaceChildren(el('p', { textContent: 'Saved, thank you. A person will write the right answer for it and add it to our tests.' }));
+    }, box); },
+  },
+  el('p', { textContent: 'This saves your messages, Genie\'s replies, and your diet, allergies, city and budget. Not your name, email or address, and it is not linked to your account. Your first message may become a public test case.' }),
+  note,
+  el('div', { className: 'actions' },
+    el('button', { className: 'primary', textContent: 'Save this chat' }),
+    el('button', { type: 'button', textContent: 'Cancel', onclick: () => { form.hidden = true; open.hidden = false; } })));
+  const open = el('button', { type: 'button', className: 'link', textContent: 'Wrong answer? Save this chat for our tests', onclick: () => { open.hidden = true; form.hidden = false; note.focus(); } });
+  box.append(open, form);
+  return box;
+}
+const attempt = async (run, where) => {
+  try { await run(); } catch (err) { where.querySelector('.bad')?.remove(); where.append(el('p', { className: 'bad', textContent: err.message })); }
+};
+
 async function send(text) {
   if (busy || !text.trim()) return;
   busy = mayConfirm = true;
@@ -173,7 +197,7 @@ async function send(text) {
   const aloud = heard || $('read-aloud').firstChild.checked;
   stopVoice();
   $('ideas').replaceChildren();
-  document.querySelectorAll('.confirm').forEach((c) => c.remove());
+  document.querySelectorAll('.confirm, .save-chat').forEach((c) => c.remove());
   bubble('user', text);
   const steps = el('ol');
   const label = el('summary', { textContent: 'Thinking' });
@@ -208,6 +232,7 @@ async function send(text) {
       el('button', { textContent: 'Not yet', onclick: (e) => { e.target.closest('.confirm').remove(); $('message').focus(); } }))));
   }
   if (tableCode) $('log').append(el('a', { className: 'open-table', href: `table.html#${tableCode}`, textContent: 'Open the table and share it' }));
+  if (reply && finished) $('log').append(saveOffer());
   down();
   mayConfirm = !!preview || !finished;
   busy = false;

@@ -105,6 +105,7 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm, ideas: ReturnType<
   const history = async (userId: string) => (await load(userId)).messages
     .filter((m) => (m.role === 'user' || m.role === 'assistant') && m.content)
     .map((m) => ({ role: m.role, content: m.content }));
+  const messages = async (userId: string) => (await load(userId)).messages;
   const reset = (userId: string) => db.query('DELETE FROM chats WHERE user_id=$1', [userId]);
 
   async function turn(account: User, text: string, emit: Emit) {
@@ -221,7 +222,7 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm, ideas: ReturnType<
     ].join('\n');
   }
 
-  return { turn, history, reset };
+  return { turn, history, messages, reset };
 }
 
 /** Broken arguments are replaced in the saved chat too, because model APIs reject a history that contains them. */

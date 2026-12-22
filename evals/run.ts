@@ -15,7 +15,8 @@ const PRICES: Record<string, [number, number]> = {
   'openai/gpt-oss-120b': [0.33, 0.71], 'qwen/qwen3.8-27b': [0.8, 4], 'openai/gpt-oss-20b': [0.17, 0.36],
 };
 const file = (name: string) => new URL(name, import.meta.url);
-const intents: Intent[] = JSON.parse(readFileSync(file('../data/intents.json'), 'utf8'));
+const golden = file('../data/golden.json'); // saved chats a person has labelled: see evals/golden.ts
+const intents: Intent[] = [...JSON.parse(readFileSync(file('../data/intents.json'), 'utf8')), ...(existsSync(golden) ? JSON.parse(readFileSync(golden, 'utf8')) : [])];
 
 const flag = (name: string) => process.argv.includes(name);
 const only = flag('--only') ? process.argv[process.argv.indexOf('--only') + 1].split(',').map(Number) : null;

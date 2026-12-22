@@ -67,6 +67,7 @@ The model usually searches first; that step is left out here. The second yes is 
 | `tables`, `diners` | A group order: host, limit for the bill, version, and each person's diet, allergens, budget, wish and foods to keep away |
 | `confirmations.table_code` | Set when a confirmation is for a group order, so `place` re-solves that table instead of reading a cart |
 | `hits` | Rate-limit counters, shared by all server instances |
+| `saved_chats` | Chats a person chose to save as tests: messages with tool names, the four test fields of the profile, an optional note. No user id |
 
 **Why a confirmation stores a snapshot.** It holds the dishes, quantities, prices, total, address and budget at the time of the preview (for a table, also who is seated). `place_order` builds the same text from the current cart and compares them. If they differ, nothing is ordered. A bare "confirmed" flag could approve a cart that changed afterwards.
 
@@ -175,7 +176,7 @@ A greedy choice, giving each person their best affordable dish in turn, is simpl
 
 **Model fallback.** Three Groq models are tried in order when one fails, runs out of quota or does not answer in 20 seconds. If all fail and a quota refills within 20 seconds, the code waits and tries once more. If text has already reached the screen, it stops with an error instead of starting a second answer.
 
-**Serverless.** The app is set up for Vercel, where any instance may serve any request. So carts, chats, confirmations and rate limits live in Postgres, and `/mcp` keeps no session. Live tracking streams for about 50 seconds, then the page reconnects.
+**Serverless.** The app is set up for Vercel, where any instance may serve any request. So carts, chats, confirmations and rate limits live in Postgres, and `/mcp` keeps no session. Live tracking streams for about 50 seconds, then the page reconnects. The function runs in Singapore (`sin1`), the region of the Neon database, because one order makes several database round trips and each one crosses that distance.
 
 ## Ideas by time and weather
 
@@ -194,6 +195,12 @@ Its second look trusts the menu from the same server. The trap tasks (`npm run t
 `evals/grade.ts` judges a conversation from the raw `data/*.json` and shares no code with `src/`, so a bug in the app's rules cannot hide itself. `evals/session.ts` holds one conversation (fresh user, real chat endpoint, "yes" to each preview), so `npm run eval` with real models and `npm run baselines` with scripted ones are graded on the same evidence. `evals/report.ts` writes `RESULTS.md` with Wilson intervals, because 40 conversations cannot tell 85% from 95%.
 
 Three scripts check the checks. `npm run audit` breaks one rule at a time in a temporary copy and records which suite notices. `npm run baselines` makes sure that doing nothing, refusing everything or ordering the first dish scores near zero; it found that the grader passed a bare "Sorry" and "Could you say that again?", which is now fixed. `npm run dataset` lists what the data itself cannot do, so a failure caused by the data is not blamed on the agent. Results and limits are in the README under "Testing the tests".
+
+## Saved chats as tests
+
+A person who thinks Genie got it wrong can save the chat. The row has no user id, so it cannot be found from an account, shown back, or deleted on request; the trade is that it cannot be linked to anyone either. `redact()` in `golden.ts` replaces the person's own address and email wherever they appear, and anything shaped like an email or an Indian phone number. A name or a landmark typed in a message stays: the consent text says the first message may become a public test case.
+
+Only the first message is replayed as a test, because `evals/session.ts` sends one request and says yes to each preview. Later turns are kept in the inbox so the person labelling the chat can read what happened. `evals/golden.ts` checks each label against the same eight checks the sample requests use, with a strict schema, so a mistyped key such as `diet_okay` is an error instead of a check that silently never runs.
 
 ## Voice
 

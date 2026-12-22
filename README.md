@@ -42,6 +42,7 @@ npm run typecheck
 npm run traps  # allergen, budget and injection traps over MCP, no model needed
 npm run eval   # the 40 sample intents with real models, needs GROQ_API_KEY
 npm run report # RESULTS.md again from evals/results.json
+npm run golden # saved chats to evals/golden-inbox.json; add -- --accept to keep the labelled ones
 ```
 
 The checks of the checks, none of which needs a model, are under [Testing the tests](#testing-the-tests).
@@ -96,6 +97,17 @@ Tap the mic, choose the language and speak. Replies to spoken messages are read 
 While an order may be waiting for a yes, spoken words are only put in the box and never sent without a tap, so a voice in the room cannot order.
 The browser turns speech into text and may use its own online service for it. Our server only gets the text.
 
+## Saved chats become tests
+
+Under Genie's latest reply is a link: "Wrong answer? Save this chat for our tests". Nothing is saved without that tap.
+The saved copy has the messages, the names of the tools Genie called, and the diet, allergens, city and budget. It has no user id,
+and the person's address, email and anything shaped like a phone number or email are replaced before it is stored.
+
+A saved chat is not a test yet. `npm run golden` copies new ones to `evals/golden-inbox.json`, which git ignores. A person writes the right
+outcome in its `expect` field, with the same checks as the 40 sample requests, and `npm run golden -- --accept` moves it to `data/golden.json`,
+numbered from 1001. `npm run eval` runs those too. Labels are written by a person, never guessed: the old grader passed an agent that did nothing.
+Saved chats are only used as tests, never to train a model.
+
 ## Testing the tests
 
 A test suite can pass because it checks too little, and a grader can pass answers that are not answers. Four scripts look for that. None of them calls a model.
@@ -127,9 +139,10 @@ A test suite can pass because it checks too little, and a grader can pass answer
 | 19 | the group order skips its own allergen check | table.ts | **SURVIVED** |
 | 20 | an assistant's spending limit is ignored | approvals.ts | unit tests |
 | 21 | a "keep it away" answer is ignored | solve.ts | unit tests |
-| 22 | a stale table preview still orders | table.ts | unit tests |
+| 22 | a saved chat keeps the address and email | golden.ts | unit tests |
+| 23 | a stale table preview still orders | table.ts | unit tests |
 
-20 of 22 were caught. The two survivors are known limits, not forgotten tests:
+21 of 23 were caught. The two survivors are known limits, not forgotten tests:
 
 - The row lock: the in-memory Postgres used in tests (PGlite) runs one transaction at a time, so two requests can never race there, and the ten-at-once trap passes with or without the lock. Only a test against a real Postgres server could catch it.
 - The group order's own allergen check is a second layer: the solver already removes every unsafe dish, so no test can reach this check without a broken solver. Break 18 shows the first layer is tested.
@@ -177,3 +190,4 @@ So nearly half of the sample intents are answered well only by saying no. An eva
 | 22 Dec 2026 | Claude Code | A Claude agent attacked the group table. It found that an allergy written only in the wish box could be missed, and that the host's seat did not follow their profile. Claude Code fixed both, and added tests for each attack |
 | 22 Dec 2026 | Claude Code | A Claude agent wrote assistant limits, the messages that say what changed, the test-account button and the check list next to every yes; Claude Code reviewed and merged them |
 | 22 Dec 2026 | Claude Code | A Claude agent made the grader stricter and wrote the report, rule-breaking audit, baselines and dataset check. It found the old grader gave a do-nothing agent 23 of 40; Claude Code reviewed and merged it |
+| 22 Dec 2026 | Claude Code | Wrote saving a chat as a test case, with consent, redaction and labelling, after Daksh proposed a golden dataset from real chats |

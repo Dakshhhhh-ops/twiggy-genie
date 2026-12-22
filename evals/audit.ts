@@ -32,6 +32,7 @@ const BREAKS: Break[] = [
   ['the group order skips its own allergen check', 'src/table.ts', 'no = blockedReason(dish, who.diet, who.allergens)', 'no = blockedReason(dish, who.diet, [])'],
   ['an assistant\'s spending limit is ignored', 'src/approvals.ts', 'assertWithin(user.token!, preview);', '', ],
   ['a "keep it away" answer is ignored', 'src/solve.ts', '!!who.avoid?.some(', 'false && !!who.avoid?.some(', ],
+  ['a saved chat keeps the address and email', 'src/golden.ts', 'for (const known of [user.address, user.email])', 'for (const known of [] as string[])'],
   ['a stale table preview still orders', 'src/table.ts', 'JSON.stringify({ table: t.code, people, items, total: best.total,', 'JSON.stringify({ table: t.code,'],
 ];
 const SUITES: [name: string, args: string[]][] = [

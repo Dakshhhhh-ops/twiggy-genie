@@ -7,6 +7,7 @@ import { createApprovals } from './approvals.ts';
 import { AssistantInput, assistants, connectAssistant, createUser, login, LoginInput, ProfileInput, revokeAssistant, SignupInput, updateProfile, userFromHeader } from './auth.ts';
 import { createCommerce } from './commerce.ts';
 import type { Db } from './db.ts';
+import { saveChat } from './golden.ts';
 import { createIdeas, type World } from './ideas.ts';
 import { createLlm, type Llm } from './llm.ts';
 import { buildMcpServer } from './mcp.ts';
@@ -148,6 +149,12 @@ export async function createApp(db: Db, llm: Llm = createLlm(), world: World = {
   });
 
   app.get('/api/chat', async (req, res) => { res.json({ messages: await genie.history((await me(req)).id) }); });
+  app.post('/api/chat/save', async (req, res) => {
+    const user = await me(req);
+    const { note } = z.object({ note: z.string().trim().max(300).optional() }).parse(req.body ?? {});
+    await limit(`save:${user.id}`, 10, 60);
+    res.status(201).json(await saveChat(db, user, await genie.messages(user.id), note || null));
+  });
   app.delete('/api/chat', async (req, res) => {
     await genie.reset((await me(req)).id);
     res.status(204).end();

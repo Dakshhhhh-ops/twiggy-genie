@@ -1,6 +1,7 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": null,
+  "regions": ["sin1"],
   "functions": { "api/index.ts": { "maxDuration": 300, "includeFiles": "{data,evals}/*.json" } },
   "headers": [{ "source": "/(.*)", "headers": [{ "key": "X-Frame-Options", "value": "DENY" }] }],
   "rewrites": [

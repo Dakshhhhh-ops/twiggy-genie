@@ -45,6 +45,9 @@ CREATE TABLE IF NOT EXISTS tables (
 CREATE TABLE IF NOT EXISTS diners (
   id uuid PRIMARY KEY, code text NOT NULL REFERENCES tables ON DELETE CASCADE, key_hash text, name text NOT NULL,
   diet text NOT NULL, allergens jsonb NOT NULL, budget int, craving text NOT NULL, avoid jsonb NOT NULL DEFAULT '[]', foods jsonb NOT NULL DEFAULT '{}', joined_at timestamptz NOT NULL DEFAULT now());
+-- Chats a person chose to save as test cases. No user id: a saved chat cannot be traced to an account.
+CREATE TABLE IF NOT EXISTS saved_chats (
+  id uuid PRIMARY KEY, profile jsonb NOT NULL, messages jsonb NOT NULL, note text, created_at timestamptz NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS hits (key text PRIMARY KEY, n int NOT NULL, resets_at timestamptz NOT NULL);
 -- An assistant's limits, set by the person who connected it. Added later, so older databases get them here.
 ALTER TABLE tokens ADD COLUMN IF NOT EXISTS max_order int, ADD COLUMN IF NOT EXISTS restaurants jsonb;

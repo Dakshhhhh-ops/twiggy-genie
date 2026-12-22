@@ -187,3 +187,7 @@ aside p { margin: 2px 0 0; color: var(--muted); }
 .food b { min-width: 6em; }
 .food label { display: flex; align-items: center; gap: 6px; font-weight: 400; }
 .food input { width: auto; margin: 0; accent-color: var(--green); }
+.save-chat { font-size: 15px; }
+.save-chat .link { background: none; border: 0; padding: 0; color: var(--muted); text-decoration: underline; cursor: pointer; }
+.save-chat form { display: grid; gap: 8px; max-width: 62ch; }
+.save-chat p { margin: 0; }
