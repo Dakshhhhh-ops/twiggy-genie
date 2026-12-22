@@ -10,6 +10,9 @@ export interface Tool { type: 'function'; function: { name: string; description:
 export interface Reply { content: string; tool_calls?: ToolCall[]; model?: string; usage?: { input: number; output: number } }
 export type Llm = (messages: ChatMessage[], tools: Tool[], onText: (delta: string) => void, options?: { mustUseTool?: boolean; noWait?: boolean }) => Promise<Reply>;
 
+const MAX_TOKENS = 1024; // Room for a short reply with tool calls and the model's hidden reasoning, which counts too.
+const TIMEOUT_MS = 20_000; // For one request, from the question to the last word of the answer.
+
 /** Any OpenAI-compatible API. Each model has its own free quota, so when one is used up or down, the next takes over. */
 export function createLlm(env: NodeJS.ProcessEnv = process.env): Llm {
   const base = env.LLM_BASE_URL || 'https://api.groq.com/openai/v1';
@@ -21,10 +24,10 @@ export function createLlm(env: NodeJS.ProcessEnv = process.env): Llm {
       try {
         const res = await fetch(`${base}/chat/completions`, {
           method: 'POST',
-          signal: AbortSignal.timeout(20_000),
+          signal: AbortSignal.timeout(TIMEOUT_MS),
           headers: { 'content-type': 'application/json', authorization: `Bearer ${env.GROQ_API_KEY ?? ''}` },
           body: JSON.stringify({
-            model, messages, tools, temperature: 0.2, stream: true, stream_options: { include_usage: true },
+            model, messages, tools, temperature: 0.2, max_tokens: MAX_TOKENS, stream: true, stream_options: { include_usage: true },
             ...(options.mustUseTool && { tool_choice: 'required' }),
             ...(model.includes('gpt-oss') && { reasoning_effort: 'low' }),
           }),

@@ -105,3 +105,22 @@ test('a quota with a date does not hide another one that refills in a second', a
   assert.equal((await run()).content, 'Hello');
   assert.ok(Date.now() - start >= 1000);
 });
+
+test('every request limits the length of the answer', async () => {
+  script = [fail(500), stream(text('Hello'), DONE)];
+  await run();
+  assert.deepEqual(asked.map((a) => a.max_tokens), [1024, 1024]);
+});
+
+test('a model that hangs, before or during its answer, gives way to the next one', async (t) => {
+  const timeout = AbortSignal.timeout;
+  const limit = t.mock.method(AbortSignal, 'timeout', () => timeout(200)); // do not really wait 20 seconds
+  const silent: Answer = () => {};
+  const stuck: Answer = (res) => { res.writeHead(200).write(tool(0, 'view_cart', '{}')); };
+  for (const hang of [silent, stuck]) {
+    script = [hang, stream(text('Hello'), DONE)];
+    const reply = await run();
+    assert.deepEqual([reply.content, reply.tool_calls, reply.model], ['Hello', undefined, 'second']);
+  }
+  assert.deepEqual(limit.mock.calls.map((c) => (c.arguments as unknown[])[0]), [20_000, 20_000, 20_000, 20_000]);
+});
