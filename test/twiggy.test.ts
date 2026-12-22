@@ -561,7 +561,9 @@ test('diets and budgets in everyday words', () => {
   for (const t of ['we are vegetarians', "I don't eat meat", 'I am a strict vegetarian', 'veg only', 'pure veg please', 'no non-veg please', "we're all vegetarian", 'I only eat veg', 'we only eat vegetarian food', 'I only want veg', 'only veg for me', 'vegetarian food only']) assert.equal(said(t).diet, 'veg', t);
   assert.deepEqual(said("I'm vegan"), { allergens: ['dairy'], diet: 'veg', budget: undefined });
   for (const t of ["I'm not vegan", 'not a vegetarian, bring chicken', 'only veg biryani please', "I don't only eat veg"]) assert.equal(said(t).diet, undefined, t);
-  for (const [t, want] of [['upto 300', 300], ['up to ₹300', 300], ['at most 300', 300], ['not more than 300', 300], ['under 1k', 1000], ['under 1.5k', 1500], ['up to 30 minutes', undefined], ['max 10 dishes', undefined], ['not under 300', undefined]] as const)
+  for (const [t, want] of [['upto 300', 300], ['up to ₹300', 300], ['at most 300', 300], ['not more than 300', 300], ['under 1k', 1000], ['under 1.5k', 1500], ['up to 30 minutes', undefined], ['max 10 dishes', undefined], ['not under 300', undefined],
+    ['between 200 and 300', 300], ['between ₹200 and ₹300', 300], ['less than 2 thousand', 2000], ['under three hundred', 300], ['not above 300', 300], ['dosa <300', 300], ['3 sau tak', 300],
+    ['under 100 seconds', undefined], ['within 500m', undefined], ['within 500 metres', undefined], ['between 20 and 30 minutes', undefined], ['between 200 and 300 calories', undefined]] as const)
     assert.equal(said(t).budget, want, t);
 });
 

@@ -24,13 +24,13 @@ const HINGLISH: [word: string, spellings: string][] = [
   ['nuts', 'नट्स'], ['soy', 'soya ?beans?|soybeans?|सोया|सोयाबीन'], ['shellfish', 'jh[ie]+ng[ae]|kekd[ae]|lobster|झींगा|झींगे|केकड़ा|केकडा|प्रॉन'],
 ];
 const NUMBERS: [n: number, spellings: string][] = [
-  [1, 'ek|एक'], [1.5, 'dedh|डेढ'], [2, 'do|दो'], [2.5, 'dhai|ढाई'], [3, 'teen|तीन'], [4, 'cha+r|चार'], [5, 'pa+nch|पांच'],
-  [6, 'che+|chhe+|छह|छे'], [7, 'sa+t|सात'], [8, 'a+th|आठ'], [9, 'nau|नौ'],
+  [1, 'ek|one|एक'], [1.5, 'dedh|डेढ'], [2, 'do|two|दो'], [2.5, 'dhai|ढाई'], [3, 'teen|three|तीन'], [4, 'cha+r|four|चार'], [5, 'pa+nch|five|पांच'],
+  [6, 'che+|chhe+|six|छह|छे'], [7, 'sa+t|seven|सात'], [8, 'a+th|eight|आठ'], [9, 'nau|nine|नौ'],
 ];
 /** \b only knows Latin letters, so whole words are found by what is not beside them. */
 export const whole = (spellings: string) => new RegExp(`(?<![\\p{L}\\p{M}\\d])(?:${spellings})(?![\\p{L}\\p{M}])`, 'gu');
 const REPLACE: [RegExp, string][] = [
-  ...NUMBERS.flatMap(([n, w]): [RegExp, string][] => [[whole(`(?:${w}) (?:sau|सौ)`), `${n * 100}`], [whole(`(?:${w}) (?:haza+r|हजार)`), `${n * 1000}`]]),
+  ...NUMBERS.flatMap(([n, w]): [RegExp, string][] => [[whole(`(?:${w}) (?:sau|hundred|सौ)`), `${n * 100}`], [whole(`(?:${w}) (?:haza+r|thousand|हजार)`), `${n * 1000}`]]),
   ...HINGLISH.map(([word, w]): [RegExp, string] => [whole(w.normalize('NFD').replace(/\u093c/g, '')), word]),
 ];
 

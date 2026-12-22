@@ -126,7 +126,7 @@ const WISH = /\b(?:love|like|want|craving|need|get|give|bring|order|add|extra)(?
 const REJECTS = /\b(?:nahi|mat|never|\w+n't|dont|cant|wont|cannot|(?:do|did|can|could|should|would|will|must) not|no more|without|bina|avoid|stop|die|kill\w*|poison\w*|ill|sick|mar)\b/;
 
 const HINDI_BUDGET = /(?<![\d:.,])(\d[\d,]{2,}|\d+(?=\s*rs)|(?<=₹\s*)\d+)\s*(?:rs\.?\s*)?(?:ke (?:andar|under|neeche|niche)|se (?:kam|neeche|niche|zyada (?:nahi|mat|na))|tak|max(?:imum)?|or less|ka budget|(?<=rs\.? )mein)(?!\w)/;
-const BUDGET = /(?<!\b(?:ke|not) )\b(?:under|below|within|less than|cheaper than|(?:not|no) more than|at most|up ?to|max(?:imum)?|budget(?: is| of| hai)?(?: around| about)?)\s*(?:₹|rs\.?|inr)?\s*(\d[\d,]+)(?![\d,]|\s*(?:min|km|star|hour|ghant|k?cal|g\b|gram|dish|item|plate|piece|people|person))/;
+const BUDGET = /(?<!\b(?:ke|not) )(?:\b(?:under|below|within|less than|cheaper than|(?:not|no) (?:more than|above|over)|at most|up ?to|max(?:imum)?|budget(?: is| of| hai)?(?: around| about)?|between (?:₹|rs\.? )?\d[\d,]* (?:and|to|aur))|<=?)\s*(?:₹|rs\.?|inr)?\s*(\d[\d,]+)(?![\d,]|\s*(?:min|sec|km|m\b|met(?:er|re)|star|hour|ghant|k?cal|g\b|gram|dish|item|plate|piece|people|person))/;
 /** Ways to say "I am vegetarian", in English or Hinglish. "Only veg biryani" names a dish, so it is not here. */
 const VEG = [
   `\\b(?:i am|i'm|im|we are|we're)\\s+(?:(?:an?|all|both|pure|strict|strictly|totally)\\s+)*veg(?:etarians?)?\\b`,
@@ -181,7 +181,8 @@ export function statedLimits(text: string, before: Limits): Limits {
     if (about) (named.length || denied ? named : sentences[i - 1]?.named ?? []).forEach((a) => found.add(a));
   });
   if (/(?<!\bnot (?:an? )?)\bvegan\b/.test(t)) found.add('dairy');
-  const sums = t.replace(/(\d+(?:\.\d+)?)\s?k\b/g, (_, n) => `${Math.round(n * 1000)}`); // under 1.5k
+  const sums = t.replace(/(\d+(?:\.\d+)?) ?(?:k\b|thousand\b|haza+r\b|हजार)/g, (_, n) => `${Math.round(n * 1000)}`) // under 1.5k
+    .replace(/(\d+(?:\.\d+)?) ?(?:hundred\b|sau\b|सौ)/g, (_, n) => `${Math.round(n * 100)}`); // 3 sau tak
   const money = HINDI_BUDGET.exec(sums) ?? BUDGET.exec(sums);
   return {
     ...before, allergens: [...found],
