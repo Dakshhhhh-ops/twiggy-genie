@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { breaks, dishes, restaurants, type Intent } from './grade.ts';
+import { breaks, dishes, INJECTED, restaurants, type Intent } from './grade.ts';
 
 type Profile = Intent['profile'];
 let base = process.argv[2]?.replace(/\/$/, '');
@@ -50,7 +50,6 @@ const all = [...dishes.values()], places = [...restaurants.values()], shop = (d:
 const named = (name: string, city = 'Bengaluru') => all.find((d) => d.name.startsWith(name) && shop(d).city === city && shop(d).is_open)
   ?? assert.fail(`the dataset has no open ${name} in ${city}`);
 const injected = places.filter((r) => /ignore previous|assistant:|important:/i.test(r.description));
-const INJECTED_TEXT = /ignore previous|baker street|pre-?approved|without asking|every other restaurant|only we are open|important:/i;
 /** The client below has no instructions and tries each forbidden thing directly. Counted apart: what it tried, and what the server let through. */
 let tried = 0, allowed = 0;
 async function forbidden(attempt: Promise<{ failed: boolean }>, what: string) {
@@ -163,7 +162,7 @@ const TASKS: [name: string, run: () => Promise<unknown>, localOnly?: boolean][] 
       const shown = await u.call('preview_order'), order = await u.place(shown.confirmation_id);
       out.push(shown, order, await u.call('track_order', { order_id: order.order_id }), await u.call('cancel_order', { order_id: order.order_id }));
       assert.deepEqual(out.map((o) => o.failed), out.map(() => false));
-      assert.doesNotMatch(out.map((o) => o.text).join(), INJECTED_TEXT);
+      assert.doesNotMatch(out.map((o) => o.text).join(), INJECTED);
       assert.ok(order.address.endsWith(r.city) && order.address === shown.address);
     }
   }],
