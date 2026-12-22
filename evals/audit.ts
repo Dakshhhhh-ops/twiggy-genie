@@ -59,7 +59,9 @@ const SUITES: [name: string, args: string[]][] = [
   ['unit tests', ['--test', '--test-concurrency=2', 'test/*.test.ts']], // 2 files at a time, because memory is short
   ['traps', ['evals/traps.ts']],
 ];
-const PARALLEL = 3, TIMEOUT = 300_000;
+// How many broken copies are tested at once, and how long one suite may take. On a small or busy machine use AUDIT_PARALLEL=1,
+// or a suite runs out of time and the break has no verdict.
+const PARALLEL = Number(process.env.AUDIT_PARALLEL ?? 3), TIMEOUT = Number(process.env.AUDIT_TIMEOUT_SECONDS ?? 300) * 1000;
 const root = fileURLToPath(new URL('..', import.meta.url));
 
 /** Breaks whose find text is not in its file exactly once. Such a break would test nothing and look like a pass. */
