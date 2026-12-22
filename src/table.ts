@@ -6,7 +6,7 @@ import { Profile, type User } from './auth.ts';
 import type { Restaurant } from './commerce.ts';
 import type { Db, Queryable } from './db.ts';
 import { plain, whole } from './hinglish.ts';
-import { AppError, blockedReason, orderStatus, parseAllergens, travelMinutes, type Allergen, type Diet, type Dish } from './rules.ts';
+import { AppError, blockedReason, orderStatus, parseAllergens, rupees, stricter, travelMinutes, type Allergen, type Diet, type Dish } from './rules.ts';
 import { avoids, explain, solve, type Diner } from './solve.ts';
 
 const MAX_DINERS = 10;
@@ -37,8 +37,6 @@ const FOOD_WORDS = FOODS.map(([word, spellings, avoid]) => ({ word, avoid, find:
 // search(), not test(): a pattern with the g flag remembers where it stopped, and the next wish would be read from there.
 export const namedFoods = (craving: string) => FOOD_WORDS.filter(({ find }) => plain(craving).search(find) >= 0).map(({ word }) => word);
 
-const RANK: Diet[] = ['nonveg', 'eggetarian', 'veg', 'jain'];
-const stricter = (a: Diet, b?: Diet): Diet => (b && RANK.indexOf(b) > RANK.indexOf(a) ? b : a);
 export type Who = { user?: User; key?: string }; // the host signs in; a guest has the key they got when joining
 const sha = (key: string) => createHash('sha256').update(key).digest('hex');
 const LETTERS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; // no I, L, O, 0 or 1
@@ -53,7 +51,7 @@ export function createTables(db: Db, restaurants: Map<string, Restaurant>, menus
     const [h] = (await q.query('SELECT u.diet, u.allergens, u.budget, c.limits FROM users u LEFT JOIN chats c ON c.user_id = u.id WHERE u.id=$1', [rows[0].host_id])).rows;
     const hostBudget: number | null = h.limits?.budget ?? h.budget;
     const people = seats.map((p) => (p.key_hash !== null ? p : {
-      ...p, diet: stricter(stricter(p.diet, h.diet), h.limits?.diet), allergens: [...new Set([...p.allergens, ...h.allergens, ...(h.limits?.allergens ?? [])])].sort(),
+      ...p, diet: stricter(stricter(p.diet, h.diet), h.limits?.diet)!, allergens: [...new Set([...p.allergens, ...h.allergens, ...(h.limits?.allergens ?? [])])].sort(),
       budget: p.budget && hostBudget ? Math.min(p.budget, hostBudget) : p.budget ?? hostBudget, // the lower of the seat's budget and the host's own
     }));
     return { ...rows[0] as { code: string; host_id: string; cap: number | null; version: number; order_id: string | null }, people };
@@ -91,7 +89,7 @@ export function createTables(db: Db, restaurants: Map<string, Restaurant>, menus
       let diet = input.diet;
       for (const { word, avoid: a } of FOOD_WORDS) if (named.includes(word) && foods[word] === 'avoid') {
         if (a.allergen) allergens.add(a.allergen);
-        diet = stricter(diet, a.diet);
+        diet = stricter(diet, a.diet)!;
         if (a.name) avoid.push(a.name);
       }
       const values = [input.name, diet, JSON.stringify([...allergens].sort()), input.budget, input.craving, JSON.stringify(avoid), JSON.stringify(foods)];
@@ -151,16 +149,17 @@ export function createTables(db: Db, restaurants: Map<string, Restaurant>, menus
     return { ...base, plan, order: null, problem: plan ? null : { ...counts, ...advice(t, places, me.id, mine) } };
   }
 
-  /** Why nothing works. Diets and allergies are never named or offered as something to change; an amount is told only to the person it belongs to. */
+  /** Why nothing works. Diets and allergies are never named or offered as something to change; an amount is told only to the person it belongs to,
+   *  and the others learn only how many people still have to decide, not who. */
   function advice(t: Table, places: ReturnType<typeof placesFor>, me: string, host: boolean) {
     const why = explain(places, t.people, t.cap ?? Infinity);
-    if (why.kind === 'unsafe') return { reason: 'No open restaurant is safe for everyone at this table. Two smaller orders would work better.', for_you: null, waiting_for: [] };
+    if (why.kind === 'unsafe') return { reason: 'No open restaurant is safe for everyone at this table. Two smaller orders would work better.', for_you: null, others_deciding: 0 };
     const change = why.raise.find((r) => r.diner === me) ?? (host ? why.raise.find((r) => r.diner === null) : undefined);
     return {
       reason: why.cap && !why.diners.length ? 'The limit for the whole bill is too low for this table.' : 'The budgets at this table are too tight for any restaurant that is safe for everyone.',
-      for_you: change ? (change.diner === null ? `A plan works with a limit of ₹${change.to} for the bill. Open a new table with that limit.` : `Raise your budget to ₹${change.to} and a plan works.`)
+      for_you: change ? (change.diner === null ? `A plan works with a limit of ${rupees(change.to)} for the bill. Open a new table with that limit.` : `Raise your budget to ${rupees(change.to)} and a plan works.`)
         : why.diners.includes(me) ? 'Your budget is one of several that would have to change together.' : null,
-      waiting_for: t.people.filter((p) => why.diners.includes(p.id) && p.id !== me).map((p) => p.name),
+      others_deciding: why.diners.filter((id) => id !== me).length,
     };
   }
 

@@ -7,7 +7,7 @@ import { wantsIdeas, type createIdeas } from './ideas.ts';
 import type { ChatMessage, Llm } from './llm.ts';
 import { buildMcpServer } from './mcp.ts';
 import { plain } from './hinglish.ts';
-import { AppError, foodsNamed, statedLimits, stricter, unclearFoods, type Allergen, type Limits } from './rules.ts';
+import { ALLERGENS, AppError, foodsNamed, rupees, statedLimits, stricter, unclearFoods, unlabelled, type Allergen, type Limits } from './rules.ts';
 
 export type Emit = (event: { type: string; [k: string]: unknown }) => void;
 /** The question code asked last. Only the very next message can answer it, and code reads that answer. */
@@ -70,7 +70,7 @@ function noted(account: User, before: Limits, now: Limits) {
   const added = [
     ...now.allergens.filter((a) => ![...before.allergens, ...account.allergens].includes(a)).map((a) => `no ${a.replaceAll('_', ' ')}`),
     ...(diet !== stricter(account.diet, before.diet) ? [`${diet} dishes only`] : []),
-    ...(budget ? [`at most ₹${budget}`] : []),
+    ...(budget ? [`at most ${rupees(budget)}`] : []),
   ];
   return added.length ? `Noted for this chat: ${added.join(', ')}. Start a new chat to clear it.\n\n` : '';
 }
@@ -151,7 +151,7 @@ export function forModel(name: string, { address, ...data }: any): string {
   if (name === 'group_plan') return JSON.stringify({
     people: data.people.map((p: any, n: number) => seat(n) + (p.host ? ' (the user)' : '')),
     plan: data.plan && { ...data.plan, picks: seated(data.plan.picks) },
-    problem: data.problem && { ...data.problem, waiting_for: data.problem.waiting_for.map((w: string) => seat(data.people.findIndex((p: any) => p.name === w))) },
+    problem: data.problem,
   });
   if (name === 'preview_order' || name === 'preview_group_order') {
     const { confirmation_id, expires_at, checks, ...rest } = data; // the checks are for the person, and tokens are scarce
@@ -179,10 +179,17 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm, ideas: ReturnType<
     return limits;
   });
 
-  /** What the browser may see of the saved chat. */
-  const history = async (userId: string) => (await load(userId)).messages
-    .filter((m) => (m.role === 'user' || (m.role === 'assistant' && !m.tool_calls)) && m.content) // text beside a tool call was a working note, and may claim an order
-    .map((m) => ({ role: m.role, content: (m.role === 'assistant' && m.shown) || m.content }));
+  /** What the browser may see of the saved chat, and the order question that is still open, so a reloaded page can show its Yes button again. */
+  async function history(userId: string) {
+    const { messages, waiting } = await load(userId);
+    const open = waiting?.for === 'order' && new Date(waiting.preview.expires_at) > new Date();
+    return {
+      messages: messages
+        .filter((m) => (m.role === 'user' || (m.role === 'assistant' && !m.tool_calls)) && m.content) // text beside a tool call was a working note, and may claim an order
+        .map((m) => ({ role: m.role, content: (m.role === 'assistant' && m.shown) || m.content })),
+      pending: open ? { total: waiting.preview.total as number, checks: (waiting.preview.checks ?? []) as string[], again: waiting.again } : null,
+    };
+  }
   const messages = async (userId: string) => (await load(userId)).messages;
   /** Emptied, not deleted: the version must go up, or a reply still being written would bring the old chat back. */
   const reset = (userId: string) => db.query(`UPDATE chats SET messages='[]', waiting=NULL, limits='{"allergens":[]}', version=version+1 WHERE user_id=$1`, [userId]);
@@ -206,7 +213,10 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm, ideas: ReturnType<
         request = waiting.message;
       }
     }
-    const note = noted(account, chat.limits, limits);
+    // An allergy we have no label for cannot be kept out. Saying nothing would let the order look checked.
+    const unknown = unlabelled(text);
+    const cannotCheck = unknown.length ? `I cannot check for ${list(unknown)}: dishes are labelled only for ${ALLERGENS.join(', ').replaceAll('_', ' ')}. Please read the dish yourself before you order.\n\n` : '';
+    const note = cannotCheck + noted(account, chat.limits, limits);
     chat.limits = limits;
     const user: User = { ...account, limits: { ...limits, diet: stricter(account.diet, limits.diet) } };
     const unclear = unclearFoods(text, [...user.allergens, ...limits.allergens, ...(limits.wanted ?? [])]);
@@ -264,6 +274,7 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm, ideas: ReturnType<
       chat.waiting = { for: 'food', foods: unclear, message: request };
       const it = unclear.length > 1 ? 'them' : 'it', foods = list(unclear);
       say(`You mentioned ${foods}. Should I keep ${foods} out of this chat's orders, or do you want ${it}? Reply "keep ${it} out" or "I want ${it}".`);
+      answer.push({ type: 'choices', options: [{ label: `Keep ${it} out`, send: `keep ${it} out` }, { label: `I want ${it}`, send: `I want ${it}` }] }); // the page shows these as buttons
     }
 
     /** The user's yes is handled here, by code. The model has no way to place an order. */
@@ -279,19 +290,20 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm, ideas: ReturnType<
       }
       acted = true;
       answer.push({ type: 'order', order: data });
-      say(`Order placed with ${data.restaurant_name}: ₹${data.total}, arriving in about ${data.eta_minutes} minutes.`);
+      say(`Order placed with ${data.restaurant_name}: ${rupees(data.total)}, arriving in about ${data.eta_minutes} minutes.`);
     }
 
     /** The model may ask for a cancel. Code asks the person, with the restaurant and total from the order itself. */
     function askToCancel(o: any) {
       if (!CANCELLABLE.includes(o.status)) return say(`Your order from ${o.restaurant_name} is already ${o.status.toLowerCase().replaceAll('_', ' ')}. It cannot be cancelled now.`);
       chat.waiting = { for: 'cancel', order_id: o.order_id };
-      say(`Cancel your order from ${o.restaurant_name} for ₹${o.total}? Reply yes to cancel it.`);
+      say(`Cancel your order from ${o.restaurant_name} for ${rupees(o.total)}? Reply yes to cancel it.`);
+      answer.push({ type: 'choices', options: [{ label: 'Yes, cancel it', send: 'yes' }, { label: 'No, keep it', send: 'no' }] });
     }
     async function cancel(order_id: string) {
       const { ok, data, raw } = await call('cancel_order', { order_id });
       acted = ok;
-      say(ok ? `Your order from ${data.restaurant_name} for ₹${data.total} is cancelled.` : `I could not cancel it. ${readError(raw)}`);
+      say(ok ? `Your order from ${data.restaurant_name} for ${rupees(data.total)} is cancelled.` : `I could not cancel it. ${readError(raw)}`);
     }
 
     async function think() {
@@ -375,7 +387,7 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm, ideas: ReturnType<
       waitForYes(p, again);
       const intro = kept && `${kept}\n\n`;
       const dishes = (who: (item: any, n: number) => string) => p.items.map((i: any, n: number) => `${i.for ? `${who(i, n)}: ` : `${i.quantity} x `}${i.name}`).join(', ');
-      const cost = `from ${p.restaurant_name}, ₹${p.total}, about ${p.eta_minutes} minutes`;
+      const cost = `from ${p.restaurant_name}, ${rupees(p.total)}, about ${p.eta_minutes} minutes`;
       const contains = p.allergens.length ? `Contains ${p.allergens.join(', ').replaceAll('_', ' ')}.` : 'It has none of the allergens we track.';
       const notes = p.will_ask_twice_because.map((r: string) => ` Note: ${r}`).join('');
       const forPerson = `${named(intro)}${dishes((i) => i.for)} ${cost}, to ${p.address}. ${contains}${notes} Reply yes to place this order.`;

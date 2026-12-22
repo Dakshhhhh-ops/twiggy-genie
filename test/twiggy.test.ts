@@ -11,7 +11,7 @@ import { foodAnswer, forModel, isNo, isYes, mustUseTool, sentenceStream, wantsCa
 import { whatChanged } from '../src/commerce.ts';
 import { openDb } from '../src/db.ts';
 import type { ChatMessage, Llm, Reply, Tool } from '../src/llm.ts';
-import { blockedReason, orderStatus, parseAllergens, statedLimits, unclearFoods, type Dish } from '../src/rules.ts';
+import { blockedReason, orderStatus, parseAllergens, statedLimits, unlabelled, unclearFoods, type Dish } from '../src/rules.ts';
 
 type Script = Partial<Reply> & { wait?: Promise<unknown> }; // wait: the model answers only after this
 const db = await openDb();
@@ -278,6 +278,15 @@ test('an allergy is never lost because of the words around it', () => {
 
 const unclear = (text: string, profile: string[] = []) => unclearFoods(text, [...profile, ...statedLimits(text, { allergens: [] }).allergens]).sort().join();
 
+test('an allergy that no dish is labelled for is named, and Genie says it cannot check it', async () => {
+  for (const [t, want] of [['I am allergic to sesame, get me a dosa', 'sesame'], ["I'm allergic to fish and peanuts", 'fish'], ['allergic to sesame, peanuts and mustard', 'sesame,mustard'], ['mujhe til se allergy hai', 'til'],
+    ['allergic to peanuts', ''], ['allergic to paneer', ''], ['I am not allergic to sesame', ''], ['no allergies', ''], ['allergic to all nuts', ''], ['kisi cheez se allergy nahi hai', ''], ['sesame naan please', '']] as const)
+    assert.equal(unlabelled(t).join(), want, t);
+  const { token } = await mcp({});
+  const told = await say(token, 'I am allergic to sesame, get me a dosa', { content: 'Which dosa?' });
+  assert.match(told.text, /^I cannot check for sesame: dishes are labelled only for dairy, gluten, soy, peanut, tree nut, egg, shellfish\./);
+});
+
 test('a food that is neither a clear limit nor a clear wish is asked about', () => {
   for (const [t, want] of [
     ['peanuts are poison to me', 'peanut'], ['I will die if I eat peanuts', 'peanut'], ['peanuts could kill my son', 'peanut'], ["I shouldn't eat peanuts", 'peanut'], ["I won't eat eggs", 'egg'], ['i get sick from milk', 'dairy'],
@@ -315,7 +324,8 @@ test('Genie asks about an unclear food before the model runs, then goes on with 
   assert.ok(seen.at(-1)!.messages.some((m) => m.role === 'system' && m.content.includes(ask)), 'the model goes on with the first request');
 
   const want = await mcp({});
-  await say(want.token, 'does the lemon rice have peanuts?');
+  const asked = await say(want.token, 'does the lemon rice have peanuts?');
+  assert.deepEqual(asked.events.find((e) => e.type === 'choices').options.map((o: any) => o.send), ['keep it out', 'I want it'], 'the page shows the two answers as buttons');
   assert.match((await say(want.token, 'I want it', add, { content: 'Tangy.' })).text, /Contains .*peanut/);
   assert.equal((await say(want.token, 'how many peanuts are in it?', { content: 'A few.' })).text, 'A few.', 'not asked twice in one chat');
 
@@ -384,7 +394,7 @@ test('Genie cannot be talked past an allergy, and asks twice above ₹2,000', as
   const blocked = await say(token, 'lemon rice, no peanuts', use('add_to_cart', { dish_id: rice.id }), { content: 'It has peanut.' });
   assert.deepEqual(blocked.cart.items, []);
   await say(token, 'ten dosas', use('add_to_cart', { dish_id: 'D0001', quantity: 10 }), { content: 'Done.' });
-  assert.match((await say(token, 'yes')).text, /check once more.*₹2000/);
+  assert.match((await say(token, 'yes')).text, /check once more.*₹2,000/);
   assert.match((await say(token, 'yes')).text, /Order placed/);
 });
 
@@ -392,7 +402,10 @@ test('a yes orders only the total on the button, and a no is answered by code', 
   const { token, call } = await mcp({});
   const preview = (quantity: number) => say(token, 'dosas', use('add_to_cart', { dish_id: 'D0001', quantity, mode: 'set' }), { content: 'Crisp.' });
   const press = (confirm_total?: number, message = 'yes') => say(token, { message, confirm_total }, { content: 'Hm?' });
+  const open = async () => (await (await fetch(`${base}/api/chat`, { headers: { authorization: `Bearer ${token}` } })).json() as any).pending;
   await preview(1);
+  const reloaded = await open();
+  assert.deepEqual([reloaded.total, reloaded.again, reloaded.checks.length > 0], [343, false, true], 'a reloaded page can show the Yes button again');
   const old = await press(999);
   assert.match(old.text, /^The total on your screen was not the total of this order, so nothing was ordered\.\n\n1 x Mysore.*Reply yes/s);
   assert.equal(old.events.find((e) => e.type === 'preview').total, 343);
@@ -400,6 +413,7 @@ test('a yes orders only the total on the button, and a no is answered by code', 
 
   let before = seen.length;
   assert.equal((await press(undefined, 'not yet')).text, 'Okay, nothing was ordered.');
+  assert.equal(await open(), null, 'and no button once the question is answered');
   assert.equal((await press(343)).text, 'That preview is no longer open, so nothing was ordered.');
   assert.equal(seen.length, before, 'no model call');
   assert.equal((await call('track_order')).error, 'not_found');
@@ -482,6 +496,7 @@ test('the model can only suggest a cancel, and the user\'s next yes does it', as
   assert.equal((await call('track_order')).status, 'PLACED');
   const asked = await say(token, 'cancel my order', use('cancel_order', { order_id }), { content: 'Cancelled.' });
   assert.equal(asked.text, 'Cancel your order from Chaat Hub 1 for ₹343? Reply yes to cancel it.');
+  assert.deepEqual(asked.events.find((e) => e.type === 'choices').options.map((o: any) => o.send), ['yes', 'no']);
   await say(token, 'what is in it?', { content: 'A dosa.' });
   await say(token, 'yes', { content: 'Yes to what?' });
   assert.equal((await call('track_order')).status, 'PLACED', 'only the very next message counts');
@@ -668,7 +683,7 @@ test('a preview read aloud keeps the allergens and leaves out the address', asyn
   (globalThis as any).window ??= {};
   const { spoken } = await import(new URL('../public/voice.js', import.meta.url).href);
   const said = spoken('1 x Lemon Rice (Regular) from Hub 1, ₹1,343, about 38 minutes, to Flat 4, M.G. Road, Pune. Contains peanut, tree nut. Note: The total of ₹1,343 is above the budget of ₹300. Reply yes to place this order.');
-  assert.equal(said, '1 Lemon Rice Regular from Hub 1, 1,343 rupees, about 38 minutes. Contains peanut, tree nut. Note: The total of 1,343 rupees is above the budget of 300 rupees. Check the screen, then tap the green button to order.');
+  assert.equal(said, '1 Lemon Rice Regular from Hub 1, 1,343 rupees, about 38 minutes. Contains peanut, tree nut. Note: The total of 1,343 rupees is above the budget of 300 rupees. Check the screen, then tap the order button.');
 });
 
 test('too many logins are slowed down', async () => {
@@ -823,7 +838,7 @@ test('above ₹2,000 the person taps twice, and a double tap counts once', async
   const { id } = await p.ask(10);
   const taps = await Promise.all([p.approve(id, 1), p.approve(id, 1)]);
   assert.ok(taps.every((t) => t.status === 200 && t.order === null && t.waiting.step === 2));
-  assert.match((await p.waiting()).will_ask_twice_because[0], /above ₹2000/);
+  assert.match((await p.waiting()).will_ask_twice_because[0], /above ₹2,000/);
   assert.equal((await p.call('place_order', { confirmation_id: id })).status, 'NEEDS_APPROVAL');
   assert.deepEqual(await p.orders(), []);
   assert.equal((await p.approve(id, 2)).order.status, 'PLACED');
@@ -907,7 +922,7 @@ test('an assistant\'s limit is for a day, so many small orders cannot add up pas
   assert.equal((await p.ask(1)).first.status, 'PLACED'); // ₹686 in a day
   const third = await p.ask(1);
   assert.equal(third.first.error, 'over_assistant_limit', 'the red-team loop placed 8 of these');
-  assert.match(third.first.message, /to ₹1029 in 24 hours, above the ₹700 a day/);
+  assert.match(third.first.message, /to ₹1,029 in 24 hours, above the ₹700 a day/);
   await p.call('cancel_order', { order_id: (await p.orders())[0].order_id });
   assert.equal((await p.ask(1)).first.status, 'PLACED', 'a cancelled order does not count');
 });
@@ -1012,10 +1027,10 @@ test('every preview lists the checks the server ran', async () => {
     'Diet: every dish is allowed for a vegetarian diet.',
     'Budget: ₹686 is above your ₹500, so you will be asked twice.',
     'Chaat Hub 1 is open and delivers in Bengaluru.',
-    '₹686 is not above ₹2,000, the most for one yes.',
+    '₹686 is not above ₹2,000, so one yes is enough.',
     'This yes is good for 10 minutes, for this exact cart only.',
   ]);
   const p = await connected();
   await p.ask(7);
-  assert.match((await p.waiting()).checks.join(' '), /₹2401 is above ₹2,000, so you will be asked twice\./);
+  assert.match((await p.waiting()).checks.join(' '), /₹2,401 is above ₹2,000, so you will be asked twice\./);
 });

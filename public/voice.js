@@ -48,7 +48,7 @@ export function hush() {
 /** A shorter version for the ear. It never says "yes", and leaves out the address, which others could overhear. */
 export const spoken = (text) => text
   .replace(/, to [^\n]*?(?=\. (?:Contains |It has none |Note:|Reply yes))/, '')
-  .replace(/Reply yes[^.]*\./, 'Check the screen, then tap the green button to order.')
+  .replace(/Reply yes[^.]*\./, 'Check the screen, then tap the order button.')
   .replace(/₹\s?([\d,]*\d)/g, '$1 rupees').replace(/(\d+) x /g, '$1 ').replace(/\b[DR]\d{3,}\b|[()*_#]/g, '').replace(/\s+/g, ' ').trim();
 
 export function speak(text) {

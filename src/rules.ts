@@ -6,6 +6,8 @@ export class AppError extends Error {
   constructor(code: string, message: string, status = 400) { super(message); this.code = code; this.status = status; }
 }
 /** An unexpected error, for our log: its code and message only. The whole error can carry query values such as chat text. */
+/** One way to write an amount wherever a person may read it: ₹1,343. */
+export const rupees = (n: number) => `₹${n.toLocaleString('en-IN')}`;
 export const logError = (e: unknown) => console.error(`error ${(e as { code?: string })?.code ?? ''}: ${(e as Error)?.message ?? e}`);
 
 export const DIETS = ['veg', 'jain', 'eggetarian', 'nonveg'] as const;
@@ -193,6 +195,20 @@ export function statedLimits(text: string, before: Limits): Limits {
 
 /** Every food we label that a message names, whatever it says about it. */
 export const foodsNamed = (text: string) => marked(mark(plain(text)));
+
+const NOT_A_FOOD = new Set('a an any all the both my some many most few certain anything everything nothing something food foods it that this these those cheez kuch kisi'.split(' '));
+/** Foods a message calls an allergy that no dish is labelled for: "allergic to sesame and peanuts" gives ["sesame"].
+ *  We cannot keep such a food out of an order, so the agent says that plainly instead of going on as if it could. */
+export function unlabelled(text: string): string[] {
+  const known = MADE_OF.reduce((out, [food, names]) => out.replace(whole(names), food), plain(text)); // paneer counts as dairy here too
+  const found = mark(known).split(/[.!?;]+/).filter((sentence) => !NO_ALLERGY.test(sentence)).flatMap((sentence) => [
+    // After a comma the next word is part of the list only if the list goes on or ends there: "allergic to sesame, get me a dosa" names one food.
+    ...[...sentence.matchAll(/\ballergy (?:to|of|from|:)\s*(@?\w+(?:\s*(?:\band\b|\bor\b|\baur\b|&)\s*@?\w+|\s*,\s*@?\w+(?=\s*(?:$|,|\band\b|\bor\b|\baur\b|&)))*)/g)]
+      .flatMap(([, list]) => list.split(/\s*(?:,|\band\b|\bor\b|\baur\b|&)\s*/)),
+    ...[...sentence.matchAll(/(?<![@\w])(\w+) (?:se|ki|ka) allergy\b(?! (?:hai )?nahi)/g)].map(([, word]) => word), // til se allergy hai
+  ]);
+  return [...new Set(found)].filter((word) => word && !word.startsWith('@') && !NOT_A_FOOD.has(word));
+}
 
 /**
  * The foods a message names without a clear wish for them. No parser understands every way of saying "peanuts are poison to me",

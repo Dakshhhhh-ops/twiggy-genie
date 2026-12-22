@@ -38,7 +38,7 @@ CREATE TABLE IF NOT EXISTS approvals (
   preview jsonb NOT NULL, status text NOT NULL DEFAULT 'WAITING', reason text, order_id uuid REFERENCES orders,
   created_at timestamptz NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS chats (
-  user_id uuid PRIMARY KEY REFERENCES users ON DELETE CASCADE, messages jsonb NOT NULL, pending text, limits jsonb NOT NULL);
+  user_id uuid PRIMARY KEY REFERENCES users ON DELETE CASCADE, messages jsonb NOT NULL, limits jsonb NOT NULL);
 CREATE TABLE IF NOT EXISTS tables (
   code text PRIMARY KEY, host_id uuid NOT NULL REFERENCES users ON DELETE CASCADE, cap int, version int NOT NULL DEFAULT 1,
   order_id uuid REFERENCES orders, expires_at timestamptz NOT NULL);

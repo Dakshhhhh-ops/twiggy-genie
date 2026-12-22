@@ -87,7 +87,8 @@ test('when budgets clash, only the owner learns the amount', async () => {
   const { url, keys } = await table(token, [guest('Asha', { budget: 20 }), guest('Ben')]);
   const asha = await call('GET', url, { key: keys[0] }), ben = await call('GET', url, { key: keys[1] }), mine = await call('GET', url, { token });
   const to = Number(/₹(\d+)/.exec(asha.problem.for_you)![1]);
-  for (const other of [ben, mine]) { assert.deepEqual(other.problem.waiting_for, ['Asha']); assert.doesNotMatch(JSON.stringify(other), /₹\d/); }
+  // The others learn that someone still has to decide, and neither who nor how much.
+  for (const other of [ben, mine]) { assert.equal(other.problem.others_deciding, 1); assert.doesNotMatch(JSON.stringify(other.problem), /Asha|₹\d/); }
   assert.equal((await call('POST', `${url}/preview`, { token })).error, 'no_plan');
   await call('PUT', `${url}/me`, { key: keys[0], body: guest('Asha', { budget: to }) });
   assert.ok((await call('GET', url, { token })).plan, 'the suggested amount works');

@@ -2,7 +2,7 @@
 import type { AssistantLimits, User } from './auth.ts';
 import { REASK_ABOVE, UUID, type Commerce } from './commerce.ts';
 import type { Db, Queryable } from './db.ts';
-import { AppError } from './rules.ts';
+import { AppError, rupees } from './rules.ts';
 
 const MAX_REQUESTS = 10; // in 10 minutes, so an assistant cannot wear the user down with requests
 
@@ -16,7 +16,7 @@ async function assertWithin(q: Queryable, tokenId: string, t: AssistantLimits & 
   if (new Date(t.expires_at) <= new Date()) throw new AppError('assistant_expired', `The user's permission for ${t.name} has ended. Nothing was ordered.`, 403);
   const spent = t.max_day === null ? 0 : await spentToday(q, tokenId);
   if (t.max_day !== null && spent + order.total > t.max_day)
-    throw new AppError('over_assistant_limit', `₹${order.total} more would bring ${t.name} to ₹${spent + order.total} in 24 hours, above the ₹${t.max_day} a day the user allows. Nothing was ordered.`, 403);
+    throw new AppError('over_assistant_limit', `${rupees(order.total)} more would bring ${t.name} to ${rupees(spent + order.total)} in 24 hours, above the ${rupees(t.max_day)} a day the user allows. Nothing was ordered.`, 403);
   if (t.restaurants && !t.restaurants.includes(order.restaurant_id!))
     throw new AppError('restaurant_not_allowed', `The user lets ${t.name} order only from restaurants they chose, and ${order.restaurant_name} is not one of them. Nothing was ordered.`, 403);
 }
@@ -57,7 +57,7 @@ export function createApprovals(db: Db, shop: Commerce) {
     return {
       status: 'NEEDS_APPROVAL' as const, confirmation_id: a.id as string, total: a.preview.total as number,
       expires_at: new Date(a.expires_at).toISOString(), approve_at: page, fingerprint: a.preview.fingerprint as string | undefined,
-      message: `Nothing is ordered yet. Ask the user to open ${page} and approve this order of ₹${a.preview.total} there. ` +
+      message: `Nothing is ordered yet. Ask the user to open ${page} and approve this order of ${rupees(a.preview.total)} there. ` +
         'You cannot approve it. Afterwards, call place_order again with this same confirmation_id to learn the result.',
     };
   }

@@ -164,7 +164,7 @@ export async function createApp(db: Db, llm: Llm = createLlm(), world: World = {
     res.end();
   });
 
-  app.get('/api/chat', async (req, res) => { res.json({ messages: await genie.history((await me(req)).id) }); });
+  app.get('/api/chat', async (req, res) => { res.json(await genie.history((await me(req)).id)); });
   app.post('/api/chat/save', async (req, res) => {
     const user = await me(req);
     const { note } = z.object({ note: z.string().trim().max(300).optional() }).parse(req.body ?? {});

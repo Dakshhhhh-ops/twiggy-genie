@@ -3,7 +3,7 @@ import type { User } from './auth.ts';
 import type { Db, Queryable } from './db.ts';
 import { plain } from './hinglish.ts';
 import { createTables } from './table.ts';
-import { ALLERGENS, AppError, blockedReason as rule, namesAllergen, orderStatus, parseAllergens, statedLimits, travelMinutes, type Diet, type Dish } from './rules.ts';
+import { ALLERGENS, AppError, blockedReason as rule, namesAllergen, orderStatus, parseAllergens, rupees, statedLimits, travelMinutes, type Diet, type Dish } from './rules.ts';
 
 export interface Restaurant { id: string; name: string; city: string; cuisine: string; lat: number; lng: number; rating: number; open_hours: string; is_open: boolean }
 export interface SearchInput {
@@ -21,7 +21,7 @@ export const FILLER = new Set(`a an the some any all only just also and or but f
   one two three four five six seven eight nine ten dozen couple few plate plates piece pieces portion portions serving servings people person persons office home family friends team party
   arrive arrives arriving deliver delivered delivery time min mins minute minutes
   mujhe mein hum hai ho hoon ka ke ki ko se aur ya bhi wala kuch koi khana chahiye accha acha achha sasta saste sasti do ek teen kar liye bhai ji haan abhi`.split(/\s+/));
-const BUDGET_WORDS = /^(?:\d+k?|under|below|within|less|than|more|upto|up|to|at|most|max|maximum|budget|rs|cheaper)$/;
+const BUDGET_WORDS = /^(?:\d+k?|under|below|within|less|than|more|upto|up|to|at|most|max|maximum|budget|rs|cheaper|between|above|over|around|about|hundred|thousand)$/;
 const CANCELLABLE = ['PLACED', 'ACCEPTED'];
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i; // checked before Postgres sees it, so a bad id is a clear error
 const DIET_NAMES: Record<Diet, string> = { veg: 'vegetarian', jain: 'Jain', eggetarian: 'eggetarian', nonveg: 'non-vegetarian' };
@@ -268,8 +268,8 @@ export async function createCommerce(db: Db) {
   }
 
   const reaskReasons = (user: User, total: number, budget = user.limits?.budget ?? user.budget) => [
-    ...(total > REASK_ABOVE ? [`The total of ₹${total} is above ₹${REASK_ABOVE}.`] : []),
-    ...(budget && total > budget ? [`The total of ₹${total} is above the budget of ₹${budget}.`] : []),
+    ...(total > REASK_ABOVE ? [`The total of ${rupees(total)} is above ${rupees(REASK_ABOVE)}.`] : []),
+    ...(budget && total > budget ? [`The total of ${rupees(total)} is above the budget of ${rupees(budget)}.`] : []),
   ];
 
   /** What a person is shown before saying yes. */
@@ -285,10 +285,10 @@ export async function createCommerce(db: Db) {
       ...(code ? ['Allergies and diet: each dish was checked against the person it is for.', 'Each person\'s budget and the limit for the bill were used to choose the dishes.'] : [
         `Allergies: ${avoid.length ? `none of yours (${words(avoid)}) is in any dish` : 'you have none on file'}. This order contains ${contains.length ? words(contains) : 'none of the allergens we track'}.`,
         `Diet: every dish is allowed for a ${DIET_NAMES[user.limits?.diet ?? user.diet]} diet.`,
-        budget ? `Budget: ₹${c.total} is ${c.total > budget ? `above your ₹${budget}, so you will be asked twice` : `within your ₹${budget}`}.` : 'Budget: none set.',
+        budget ? `Budget: ${rupees(c.total)} is ${c.total > budget ? `above your ${rupees(budget)}, so you will be asked twice` : `within your ${rupees(budget)}`}.` : 'Budget: you have set none.',
       ]),
       `${r.name} is open and delivers in ${r.city}.`,
-      c.total > REASK_ABOVE ? `₹${c.total} is above ₹${REASK_ABOVE.toLocaleString('en-IN')}, so you will be asked twice.` : `₹${c.total} is not above ₹${REASK_ABOVE.toLocaleString('en-IN')}, the most for one yes.`,
+      c.total > REASK_ABOVE ? `${rupees(c.total)} is above ${rupees(REASK_ABOVE)}, so you will be asked twice.` : `${rupees(c.total)} is not above ${rupees(REASK_ABOVE)}, so one yes is enough.`,
       `This yes is good for ${CONFIRMATION_MINUTES} minutes, for this exact cart only.`,
     ];
   }
@@ -400,7 +400,7 @@ export function whatChanged(before: string, after: string): string {
   const [old, current] = [lines(was), lines(now)];
   const names = (s: { people?: { id: string; name: string }[] }) => new Map((s.people ?? []).map((p) => [p.id, p.name]));
   const [seated, seatedNow] = [names(was), names(now)];
-  const money = (n: number | null) => (n ? `₹${n}` : 'none');
+  const money = (n: number | null) => (n ? rupees(n) : 'none');
   const changes = [
     ...[...seatedNow].filter(([id]) => !seated.has(id)).map(([, name]) => `${name} joined the table`),
     ...[...seated].filter(([id]) => !seatedNow.has(id)).map(([, name]) => `${name} left the table`),
@@ -410,7 +410,7 @@ export function whatChanged(before: string, after: string): string {
       const o = old.get(key(i));
       return [
         ...(o && o.quantity !== i.quantity ? [`${label(i)} went from ${o.quantity} to ${i.quantity}`] : []),
-        ...(o && o.unit_price !== i.unit_price ? [`${label(i)} now costs ₹${i.unit_price}, not ₹${o.unit_price}`] : []),
+        ...(o && o.unit_price !== i.unit_price ? [`${label(i)} now costs ${rupees(i.unit_price)}, not ${rupees(o.unit_price)}`] : []),
       ];
     }),
     ...(was.address !== now.address || was.lat !== now.lat || was.lng !== now.lng ? [`the address changed from "${was.address}" to "${now.address}"`] : []),

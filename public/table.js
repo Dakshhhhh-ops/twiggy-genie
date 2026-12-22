@@ -43,7 +43,7 @@ function show(t) {
       el('p', { textContent: 'Now share the link. Each friend opens it and says what they eat.' }),
       el('button', { className: 'primary share-first', textContent: 'Share this link', onclick: (e) => share(e.target) })] : []),
     ...(t.problem?.for_you ? [el('p', { className: 'for-you', textContent: tidyAmounts(t.problem.for_you) })] : []),
-    ...(t.problem?.waiting_for.length ? [el('p', { textContent: 'Someone at the table is still deciding.' })] : []),
+    ...(t.problem?.others_deciding ? [el('p', { textContent: 'Someone at the table is still deciding.' })] : []),
     el('ul', { className: 'plates' }, ...rows.map((r) => el('li', {},
       el('b', { textContent: r.for }),
       el('span', { className: 'dish', textContent: r.name ?? (t.you ? '' : 'Joined') }),

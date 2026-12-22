@@ -147,6 +147,7 @@ async function openShop() {
   showScreen('shop');
   $('log').replaceChildren();
   chat.messages.forEach((m) => bubble(m.role, m.content));
+  if (chat.pending) askYes(chat.pending); // the question was still open when the page was closed or reloaded
   if (chat.messages.length) $('log').lastChild.scrollIntoView({ block: 'end' });
   else scrollTo(0, 0);
   showTour(!chat.messages.length);
@@ -154,6 +155,16 @@ async function openShop() {
   mayConfirm = chat.messages.length > 0; // the saved chat may end in a question the page no longer shows
   focusStart();
   approvals.start(user).catch((err) => bubble('error', err.message));
+}
+/** The Yes and Not yet buttons under an order question, with the checks the server ran. Yes sends the total it shows, so an old screen cannot order a newer cart. */
+function askYes(preview) {
+  $('log').append(el('div', { className: 'confirm' }, checkList(preview.checks), el('div', { className: 'actions' },
+    el('button', { className: 'primary', textContent: `Yes, order for ${rupees(preview.total)}`, onclick: () => send('yes', preview.total) }),
+    el('button', { textContent: 'Not yet', onclick: () => send('not yet') }))));
+}
+/** Buttons for another question code asked, such as "Keep it out" or "I want it". Typing the answer works as well. */
+function offer(options) {
+  $('log').append(el('div', { className: 'confirm' }, el('div', { className: 'actions' }, ...options.map((o) => el('button', { textContent: o.label, onclick: () => send(o.send) })))));
 }
 /** The cart and the order on its way, as the server has them now. */
 async function showNow() {
@@ -250,7 +261,7 @@ async function send(text, confirm_total) {
   trace.scrollIntoView({ block: 'end' });
   refocus($('log')); // the Yes button that was tapped is gone
   announce('Genie is thinking.');
-  let reply = null, preview = null, arrived = false, finished = false, tableCode = null;
+  let reply = null, preview = null, choices = null, arrived = false, finished = false, tableCode = null;
   const down = () => $('log').lastChild.scrollIntoView({ block: 'end' });
   try {
     const res = await api('/api/chat', { method: 'POST', body: { message: text, confirm_total } });
@@ -266,6 +277,7 @@ async function send(text, confirm_total) {
       if (e.type === 'message') { reply ??= bubble('assistant', ''); reply.lastChild.replaceWith(words(fromGenie(e.text))); }
       if (e.type === 'error') { reply?.remove(); reply = bubble('error', forPerson(e.message)); finished = true; }
       if (e.type === 'preview') preview = e;
+      if (e.type === 'choices') choices = e.options;
       if (e.type === 'order') track(e.order);
       if (e.type === 'table') tableCode = e.code;
       if (e.type === 'cart') { showCart(e.cart); finished = true; } // the last event, unless an error follows
@@ -286,18 +298,15 @@ async function send(text, confirm_total) {
   const n = steps.children.length;
   if (n) label.textContent = `${n} tool call${n > 1 ? 's' : ''}`;
   else trace.remove();
-  if (preview) {
-    $('log').append(el('div', { className: 'confirm' }, checkList(preview.checks), el('div', { className: 'actions' },
-      el('button', { className: 'primary', textContent: `Yes, order for ${rupees(preview.total)}`, onclick: () => send('yes', preview.total) }),
-      el('button', { textContent: 'Not yet', onclick: () => send('not yet') }))));
-  }
+  if (preview) askYes(preview);
+  if (choices) offer(choices);
   if (tableCode) $('log').append(el('a', { className: 'open-table', href: `table.html#${tableCode}`, textContent: 'Open the table and share it' }));
   if (reply && finished) $('log').append(saveOffer());
   (reply ?? $('log').lastChild).scrollIntoView({ block: 'start' }); // the answer is read from its top, down to the Yes button
   if (document.activeElement === $('log')) $('log').blur(); // it only held the focus while Genie was thinking
   if (reply && document.activeElement === document.body) refocus(reply); // which reads it out
   else if (reply) announce(reply.textContent);
-  mayConfirm = !!preview || !finished || !!question;
+  mayConfirm = !!preview || !!choices || !finished || !!question;
   busy = false;
   if (aloud && reply) speak(reply.lastChild.textContent);
 }
