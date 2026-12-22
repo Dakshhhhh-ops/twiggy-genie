@@ -6,7 +6,7 @@ import { after, test } from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { createApp } from '../src/app.ts';
-import { foodAnswer, isNo, isYes, mustSearch, wantsCancel } from '../src/agent.ts';
+import { foodAnswer, isNo, isYes, mustUseTool, wantsCancel } from '../src/agent.ts';
 import { whatChanged } from '../src/commerce.ts';
 import { openDb } from '../src/db.ts';
 import type { ChatMessage, Llm, Reply, Tool } from '../src/llm.ts';
@@ -357,8 +357,8 @@ test('of two messages sent together one is answered and the other is asked for a
 });
 
 test('code decides when there is enough to search on', () => {
-  for (const t of ['jain food, gluten free', 'a dessert under 150', 'vegetarian dinner without dairy', '300 ke andar khana', 'शाकाहारी हूँ, खाना चाहिए']) assert.ok(mustSearch(t), t);
-  for (const t of ['something nice', 'make it two', 'I am allergic to soy', 'what food do you have', 'kuch accha khana', 'anda nahi khata']) assert.ok(!mustSearch(t), t);
+  for (const t of ['jain food, gluten free', 'a dessert under 150', 'vegetarian dinner without dairy', '300 ke andar khana', 'शाकाहारी हूँ, खाना चाहिए']) assert.ok(mustUseTool(t), t);
+  for (const t of ['something nice', 'make it two', 'I am allergic to soy', 'what food do you have', 'kuch accha khana', 'anda nahi khata']) assert.ok(!mustUseTool(t), t);
 });
 
 test('Genie shows a preview, and only the next plain yes orders', async () => {

@@ -77,7 +77,7 @@ function noted(account: User, before: Limits, now: Limits) {
 const list = (words: string[]) => words.join(' and ').replaceAll('_', ' ');
 
 /** "Jain food, gluten free" says enough to search, so the model may not answer it with a question. */
-export function mustSearch(text: string) {
+export function mustUseTool(text: string) {
   const said = statedLimits(text, { allergens: [] });
   return /\b(food|dish|meal|lunch|dinner|breakfast|snack|dessert|khana|nashta|meetha)\b/.test(plain(text)) && !!(said.allergens.length || said.diet || said.budget);
 }
@@ -293,10 +293,15 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm, ideas: ReturnType<
     async function think() {
       const group = !!table || aboutGroup(request);
       const cartHasItems = (await shop.cart(user)).items.length > 0;
-      const tools = (await mcp.listTools()).tools.filter((t) => t.name !== 'place_order' && (t.name !== 'cancel_order' || wantsCancel(request, cartHasItems)) && (!GROUP_TOOLS.includes(t.name) || group))
+      const offered = (name: string) => (name === 'cancel_order' ? wantsCancel(request, cartHasItems) : GROUP_TOOLS.includes(name) ? group : name !== 'place_order');
+      const tools = (await mcp.listTools()).tools.filter((t) => offered(t.name))
         .map((t) => ({ type: 'function' as const, function: { name: t.name, description: t.description ?? '', parameters: t.inputSchema } }));
       // Built once per turn: a cart refreshed halfway makes the model think its own additions were already there.
-      const system = [group ? `${PROMPT}\n\n${GROUP_PROMPT}` : PROMPT, await context(user, request), ...(request === text ? [] : [`The user has just answered a question from the app about a food. Now do what they asked before it: "${request}"`])].map((content) => ({ role: 'system' as const, content }));
+      const system = [
+        group ? `${PROMPT}\n\n${GROUP_PROMPT}` : PROMPT,
+        await context(user, request),
+        ...(request === text ? [] : [`The user has just answered a question from the app about a food. Now do what they asked before it: "${request}"`]),
+      ].map((content) => ({ role: 'system' as const, content }));
       let preview: any = null;
       const statuses: string[] = []; // of the real orders that tools returned in this turn
       let changed: any = null; // the cart, when it was changed in this turn and has something in it
@@ -307,7 +312,9 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm, ideas: ReturnType<
         return honest(s) && !(order && (CODE_SAYS_IT.test(plain(s)) || s.includes(order.restaurant_name)));
       };
       for (let step = 0; step < MAX_STEPS; step++) {
-        const reply = await llm([...system, ...chat.messages.map((m) => ('shown' in m ? { role: m.role, content: m.content } : m))], tools, sentenceStream((e) => emit({ ...e, delta: named(e.delta as string) }), allowed), { mustUseTool: step === 0 && mustSearch(request) });
+        const history = chat.messages.map((m) => ('shown' in m ? { role: m.role, content: m.content } : m)); // without what only the person read
+        const onText = sentenceStream((e) => emit({ ...e, delta: named(e.delta as string) }), allowed);
+        const reply = await llm([...system, ...history], tools, onText, { mustUseTool: step === 0 && mustUseTool(request) });
         if (reply.model && !log.models.includes(reply.model)) log.models.push(reply.model);
         log.input_tokens += reply.usage?.input ?? 0;
         log.output_tokens += reply.usage?.output ?? 0;
