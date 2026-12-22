@@ -70,5 +70,7 @@ test('only labelled chats become test cases, and a mistyped label is an error', 
   assert.deepEqual(r.golden.at(-1), { id: 1002, saved_id: 'a', text: 'jain thali', profile: { diet: 'jain', allergens: [], city: 'Pune' }, expect: { diet_ok: true } });
   assert.deepEqual(r.inbox.map((e) => e.saved_id), ['b']);
   assert.throws(() => accept([entry('c', { diet_okay: true })], []), /Saved chat c/);
+  for (const bad of [{ no_allergen: 'peanutss' }, { asks_clarifying_question: false }, { diet_ok: false }, { max_total: 0 }]) assert.throws(() => accept([entry('c', bad)], []), /Saved chat c/, JSON.stringify(bad));
+  assert.throws(() => accept([{ ...entry('c', { diet_ok: true }), profile: { diet: 'nonveg', allergens: [], city: 'Pune' } }], []), /checks nothing/);
   assert.equal(accept([entry('d', { max_total: 300 })], []).golden[0].id, 1001);
 });

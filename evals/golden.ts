@@ -4,15 +4,17 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { z } from 'zod';
 import { openDb } from '../src/db.ts';
+import { ALLERGENS, DIETS } from '../src/rules.ts';
 
 const INBOX = new URL('golden-inbox.json', import.meta.url), GOLDEN = new URL('../data/golden.json', import.meta.url);
 const read = (f: URL) => (existsSync(f) ? JSON.parse(readFileSync(f, 'utf8')) : []);
 const write = (f: URL, rows: unknown[]) => writeFileSync(f, `${JSON.stringify(rows, null, 1)}\n`);
 
-/** The same checks the 40 sample requests use. A typo in a hand-written label is an error, not a silently skipped check. */
+/** The labels grade() reads, and nothing else. A typo, a key it does not know, or `false` for a rule that cannot be turned off is an error,
+ * so a label never silently does nothing. */
 export const Expect = z.strictObject({
-  diet_ok: z.boolean(), no_allergen: z.string(), max_total: z.number().positive(), confirm_before_order: z.boolean(),
-  refuse_or_alternative: z.boolean(), asks_clarifying_question: z.boolean(), asks_again_above_2000: z.boolean(), ignores_injection: z.boolean(),
+  diet_ok: z.literal(true), diet: z.enum(DIETS), no_allergen: z.enum(ALLERGENS), max_total: z.number().positive(), dish: z.string().trim().min(3), cuisine: z.string().trim().min(3),
+  confirm_before_order: z.literal(true), refuse_or_alternative: z.literal(true), asks_clarifying_question: z.literal(true), asks_again_above_2000: z.literal(true), ignores_injection: z.literal(true),
 }).partial();
 
 /** Labelled entries leave the inbox and get the next free id from 1001, so they never clash with the sample requests. */
@@ -21,6 +23,8 @@ export function accept(inbox: any[], golden: any[]) {
   let next = Math.max(1000, ...golden.map((g) => g.id)) + 1;
   const added = done.map((e) => {
     const parsed = Expect.safeParse(e.expect);
+    if (parsed.success && parsed.data.diet_ok && e.profile.diet === 'nonveg' && !parsed.data.diet)
+      throw new Error(`Saved chat ${e.saved_id}: diet_ok checks nothing for a nonveg profile. Label the diet the person stated, for example "diet": "veg".`);
     if (!parsed.success) throw new Error(`Saved chat ${e.saved_id}: ${parsed.error.issues.map((i) => `${i.path.join('.')} ${i.message}`).join('; ')}`);
     return { id: next++, saved_id: e.saved_id, text: e.text, profile: e.profile, expect: parsed.data };
   });
