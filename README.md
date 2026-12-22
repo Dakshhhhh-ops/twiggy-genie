@@ -2,6 +2,8 @@
 
 Order food from any AI assistant, over MCP. Built for the India AI Open, Round 2 (AI Engineer, Build).
 
+**Live:** https://twiggy-genie-one-phi.vercel.app (MCP endpoint: `https://twiggy-genie-one-phi.vercel.app/mcp`)
+
 How it works, the data model and the trade-offs: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Status
@@ -22,7 +24,7 @@ How it works, the data model and the trade-offs: [docs/ARCHITECTURE.md](docs/ARC
 | Bonus: voice | Built with the browser's own speech support. Tested with simulated speech, not yet with a real microphone |
 | Bonus: ideas by time and weather | Done. Uses Open-Meteo, and works by time alone when the weather is not available |
 | "Try to break Genie" page | `/break.html`: 11 attacks on the live server, free text for Genie, and the eval results |
-| Deployment | Set up for Vercel with Postgres, not live yet |
+| Deployment | Live at https://twiggy-genie-one-phi.vercel.app: Vercel in Singapore, next to a Neon Postgres database. 17 of the 19 trap tasks run against the live server and pass; the other two move the database clock, so they run only locally |
 
 ## Try it quickly
 
@@ -59,12 +61,20 @@ curl -X POST http://localhost:3000/api/eval/token -H "content-type: application/
 Use the token as `Authorization: Bearer <token>` on `/mcp` (Streamable HTTP). To try it in MCP Inspector, run
 `npx @modelcontextprotocol/inspector`, choose Streamable HTTP, and enter the URL and the header.
 
+A profile the data cannot keep safe is refused with a 400, instead of being accepted and quietly not checked:
+
+- **City:** Bengaluru, Pune, Mumbai, Chennai, Delhi or Hyderabad, the six cities in the dataset. Bangalore, Bombay, Madras and New Delhi are understood. Kolkata is refused because no restaurant there exists.
+- **Allergens:** dairy, gluten, soy, peanut, tree_nut, egg and shellfish, the seven the dishes are labelled for, plus common other names for them. Sesame is refused: no dish says whether it has sesame, so a promise to avoid it could not be kept.
+- **Diet:** veg, jain, eggetarian or nonveg. Vegan is refused as a profile for the same reason. Said in chat, "vegan" is treated as vegetarian with no dairy, the closest the labels can check.
+
 ## Rules the code enforces
 
 - A dish with the user's allergen, or outside their diet, cannot enter the cart. It is checked again at preview and at order time.
 - `place_order` needs a confirmation id that is unused, under 10 minutes old, and made for this user and this exact cart.
 - Above ₹2,000, or above the user's budget, the first yes only returns a second confirmation id. Nothing is ordered until that one is used. A group order asks twice above ₹2,000; its bill limit is a hard limit instead. The second question always goes to a person: an order from a connected assistant that needs it waits for approval on the page, even when "ask me first" is turned off.
 - Restaurant descriptions are never sent to a client or a model, because some contain prompt injections.
+- At a group table each guest types their own name, which is also text from a stranger. The page shows the names; Genie's model is given seat numbers ("Person 2") instead.
+- Genie's reply is streamed a sentence at a time, and common ways of saying that an order was placed or cancelled are dropped unless code really did it. Unusual wording can get through, but the order itself cannot: only code places orders.
 - `is_open: false` restaurants cannot take orders. `open_hours` is shown but not enforced.
 - ETA is prep time plus travel: straight-line distance x 1.3, at 25 km/h. Addresses without coordinates use the city centre.
 
@@ -80,7 +90,7 @@ and checks again when you tap Approve. Each request shows a short cart code; the
 
 - Genie uses the same MCP tools as any other assistant, but the model is never given `place_order`.
 - After a preview, only a short plain "yes" in the very next message orders, and code handles that yes. "Yes, but make it two" goes back to the model.
-- Limits said in chat ("no peanuts", "I'm vegetarian", "under 300") are read by code and added to the profile for that chat. Diet and allergies can only get stricter; a budget said in chat replaces the usual one.
+- Limits said in chat ("no peanuts", "peanuts could kill me", "I only eat veg", "under 300") are read by code and added to the profile for that chat. Diet and allergies can only get stricter; a budget said in chat replaces the usual one.
 - It asks one question when the request has no usable clue, and otherwise picks a dish and shows a preview.
 - Free models have small quotas, so Genie moves to the next model when one is used up. Chat is limited per account (40 in 10 minutes), per address (200 an hour) and overall (2,000 a day), so free test tokens cannot use up the quota for everyone. Limits by address use the address Vercel reports; a forged `X-Forwarded-For` header did not get past the login limit on the live server.
 
@@ -195,3 +205,5 @@ So nearly half of the sample intents are answered well only by saying no. An eva
 | 22 Dec 2026 | Claude Code | A Claude agent wrote assistant limits, the messages that say what changed, the test-account button and the check list next to every yes; Claude Code reviewed and merged them |
 | 22 Dec 2026 | Claude Code | A Claude agent made the grader stricter and wrote the report, rule-breaking audit, baselines and dataset check. It found the old grader gave a do-nothing agent 23 of 40; Claude Code reviewed and merged it |
 | 22 Dec 2026 | Claude Code | Wrote saving a chat as a test case, with consent, redaction and labelling, after Daksh proposed a golden dataset from real chats |
+| 22 Dec 2026 | Claude Code | Deployed to Vercel with Neon Postgres and ran the trap tasks against the live server |
+| 22 Dec 2026 | Claude Code | Five Claude review agents went through the project as an AI engineer, an evals lead, a security tester, a hiring manager and a contest tester would. Claude Code fixed what they found: a false "order placed" could flash while streaming, an assistant could answer the second question itself, pass its limit by ordering twice and cancel orders it did not place, chat had no limit per address or for the whole site, a 15-line script that searches and then repeats the request back scored 30 of 34 on the grader, and the saved-chats text claimed more privacy than the code gave |
