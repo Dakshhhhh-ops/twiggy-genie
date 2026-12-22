@@ -12,12 +12,12 @@ import { createIdeas, type World } from './ideas.ts';
 import { createLlm, type Llm } from './llm.ts';
 import { buildMcpServer } from './mcp.ts';
 import { evalResults } from './results.ts';
-import { AppError, DIETS, parseAllergens } from './rules.ts';
+import { AppError, DIETS, logError, parseAllergens } from './rules.ts';
 import { DinerInput, type Who } from './table.ts';
 
-const num = z.coerce.number().optional();
+const num = z.preprocess((v) => (v === '' ? undefined : v), z.coerce.number().optional()); // "?max_price=" means no limit, not a limit of 0
 const SearchQuery = z.object({
-  query: z.string().optional(), cuisine: z.string().optional(), diet: z.enum(DIETS).optional(),
+  query: z.string().max(100).optional(), cuisine: z.string().max(50).optional(), diet: z.enum(DIETS).optional(), sort: z.enum(['rating', 'price']).optional(),
   exclude_allergens: z.string().optional().transform((s) => parseAllergens(s ? s.split(',') : [])),
   max_price: num, min_rating: num, max_eta_minutes: num, min_spice: num, max_spice: num, limit: z.coerce.number().int().min(1).max(20).optional(),
 });
@@ -37,6 +37,11 @@ export async function createApp(db: Db, llm: Llm = createLlm(), world: World = {
   app.use((_req, res, next) => { res.set({ 'X-Frame-Options': 'DENY', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' }); next(); });
   app.use(express.static('public'));
   app.use(express.json({ limit: '100kb' }));
+  // Half of an emoji (a lone surrogate) cannot be stored. It is refused here, once, with a clear message.
+  app.use((req, _res, next) => {
+    if (/(?<!\\)\\ud[89a-f][0-9a-f]{2}/i.test(JSON.stringify(req.body ?? null))) throw new AppError('bad_request', 'The text contains a character that cannot be stored.');
+    next();
+  });
   /** Who is calling. An assistant's token is good for /mcp only, or it could approve its own orders. */
   async function me(req: Request) {
     const user = await userFromHeader(db, req.headers.authorization);
@@ -50,14 +55,16 @@ export async function createApp(db: Db, llm: Llm = createLlm(), world: World = {
     return user;
   }
 
-  /** Counted in Postgres, because serverless instances share no memory. */
-  async function limit(key: string, max: number, minutes: number) {
+  /** Counted in Postgres, because serverless instances share no memory. `count` is how much this request uses: a batch of 100 calls uses 100. */
+  async function limit(key: string, max: number, minutes: number, count = 1) {
     const { rows } = await db.query(
-      `INSERT INTO hits VALUES ($1, 1, now() + $2 * interval '1 minute') ON CONFLICT (key) DO UPDATE SET
-         n = CASE WHEN hits.resets_at < now() THEN 1 ELSE hits.n + 1 END,
+      `INSERT INTO hits VALUES ($1, $3, now() + $2 * interval '1 minute') ON CONFLICT (key) DO UPDATE SET
+         n = CASE WHEN hits.resets_at < now() THEN $3 ELSE hits.n + $3 END,
          resets_at = CASE WHEN hits.resets_at < now() THEN excluded.resets_at ELSE hits.resets_at END
-       RETURNING n`, [key, minutes]);
-    if (rows[0].n > max) throw new AppError('slow_down', 'Too many tries. Please wait a few minutes.', 429);
+       RETURNING n, ceil(extract(epoch FROM resets_at - now()))::int AS seconds`, [key, minutes, count]);
+    if (rows[0].n <= max) return;
+    const wait = Math.max(1, Math.ceil(rows[0].seconds / 60));
+    throw Object.assign(new AppError('slow_down', `Too many tries. Please wait about ${wait} minute${wait > 1 ? 's' : ''}.`, 429), { retryAfter: rows[0].seconds });
   }
   /** Server-sent events, read with fetch so the token stays in a header and out of the URL. */
   function stream(res: Response) {
@@ -65,7 +72,7 @@ export async function createApp(db: Db, llm: Llm = createLlm(), world: World = {
     return (event: object) => { if (!res.destroyed) res.write(`data: ${JSON.stringify(event)}\n\n`); };
   }
 
-  app.get('/api/health', (_req, res) => { res.json({ ok: true }); });
+  app.get('/api/health', async (_req, res) => { await db.query('SELECT 1'); res.json({ ok: true }); }); // not ok when the database is down
 
   app.get('/api/evals', async (_req, res) => { res.json(await evalResults()); });
 
@@ -84,7 +91,13 @@ export async function createApp(db: Db, llm: Llm = createLlm(), world: World = {
     const { email, password } = LoginInput.parse(req.body);
     await limit(`login:${req.ip}:${email}`, 10, 10);
     await limit(`login:${email}`, 50, 10); // also per account, whatever address the tries come from
+    await limit(`login-ip:${req.ip}`, 100, 10); // and per address, whatever account is tried
     res.json({ token: await login(db, email, password) });
+  });
+  // Logging out ends the token on the server, so a copy of it is worth nothing afterwards.
+  app.delete('/api/session', async (req, res) => {
+    await db.query(`DELETE FROM tokens WHERE token_id=$1 AND scope='web'`, [(await person(req)).token!.id]);
+    res.status(204).end();
   });
   const profile = async (req: Request) => { const { token, ...rest } = await me(req); return rest; };
   app.get('/api/me', async (req, res) => { res.json(await profile(req)); });
@@ -164,12 +177,13 @@ export async function createApp(db: Db, llm: Llm = createLlm(), world: World = {
     const user = await me(req);
     const { message } = z.object({ message: z.string().trim().min(1).max(1000) }).parse(req.body);
     await limit(`chat:${user.id}`, 40, 10);
-    // Test tokens are free to make, so model use is also capped per address and for the whole site, to protect the free quota.
+    // Test tokens are free to make, so model use is also capped per address and for the whole site. This slows abuse down;
+    // it cannot protect the free quota, which is smaller than any cap that still lets people try the chat.
     await limit(`chat-ip:${req.ip}`, 200, 60);
     await limit('chat-all', 2000, 24 * 60);
     const send = stream(res);
     try { await genie.turn(user, message, send); } catch (e) {
-      if (!(e instanceof AppError)) console.error(e);
+      if (!(e instanceof AppError)) logError(e);
       send({ type: 'error', message: e instanceof AppError ? e.message : 'Something went wrong. Please try again.' });
     }
     res.end();
@@ -236,7 +250,7 @@ export async function createApp(db: Db, llm: Llm = createLlm(), world: World = {
   // Stateless: every request carries its token, so any instance can serve it.
   app.post('/mcp', async (req, res) => {
     const user = await me(req);
-    await limit(`mcp:${user.id}`, 300, 1);
+    await limit(`mcp:${user.id}`, 300, 1, Array.isArray(req.body) ? req.body.length : 1); // every call in a JSON-RPC batch counts
     // Replies are always plain JSON, so simple clients that do not also accept event streams are welcome too.
     const at = req.rawHeaders.findIndex((h, i) => i % 2 === 0 && h.toLowerCase() === 'accept');
     req.rawHeaders.splice(at < 0 ? req.rawHeaders.length : at, 2, 'Accept', 'application/json, text/event-stream');
@@ -249,17 +263,21 @@ export async function createApp(db: Db, llm: Llm = createLlm(), world: World = {
   });
   app.all('/mcp', (_req, res) => { res.status(405).set('Allow', 'POST').json({ error: 'method_not_allowed', message: 'Use POST.' }); });
 
+  app.use('/api', (_req, res) => { res.status(404).json({ error: 'not_found', message: 'There is no such endpoint.' }); });
+
   app.use((err: any, _req: Request, res: Response, next: NextFunction) => {
     if (res.headersSent) return next(err);
     if (err instanceof AppError) {
+      if ('retryAfter' in err) res.set('Retry-After', String(err.retryAfter));
       if (err.status === 401) res.set('WWW-Authenticate', 'Bearer');
       if (err.code === 'insufficient_scope') res.set('WWW-Authenticate', 'Bearer error="insufficient_scope", scope="web"');
       return void res.status(err.status).json({ error: err.code, message: err.message, ...('foods' in err && { foods: err.foods }) });
     }
-    if (err instanceof z.ZodError) return void res.status(400).json({ error: 'bad_request', message: z.prettifyError(err) });
-    if (['22021', '22P05'].includes(err?.code)) return void res.status(400).json({ error: 'bad_request', message: 'The text contains a character that cannot be stored.' });
+    // One plain line for each field that is wrong, for example "budget: Too big: expected number to be <=1000000".
+    if (err instanceof z.ZodError) return void res.status(400).json({ error: 'bad_request', message: err.issues.map((i) => `${i.path.join('.') || 'request'}: ${i.message}`).join('; ') });
+    if (['22021', '22P05', '22P02'].includes(err?.code)) return void res.status(400).json({ error: 'bad_request', message: 'The text contains a character that cannot be stored.' });
     if (err?.status >= 400 && err.status < 500) return void res.status(err.status).json({ error: 'bad_request', message: 'The request body could not be read.' });
-    console.error(err);
+    logError(err);
     res.status(500).json({ error: 'internal', message: 'Something went wrong.' });
   });
   return app;

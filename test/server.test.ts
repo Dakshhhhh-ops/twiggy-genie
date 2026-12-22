@@ -1,5 +1,6 @@
 // Tests for the server's edges: what a profile may contain, and what one caller may cost everyone else.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { after, test } from 'node:test';
 import { createApp } from '../src/app.ts';
@@ -57,4 +58,44 @@ test('an email far too long is refused, and every reply says how it may be used 
   assert.equal((await call('POST', '/api/signup', { body: { ...PROFILE, email: long, password: 'password1' } })).status, 400);
   const page = await call('GET', '/api/health');
   assert.deepEqual([page.headers.get('x-content-type-options'), page.headers.get('x-frame-options')], ['nosniff', 'DENY']);
+});
+
+const batch = (t: string, n: number) => fetch(`${base}/mcp`, { method: 'POST',
+  headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${t}` },
+  body: JSON.stringify(Array.from({ length: n }, (_, i) => ({ jsonrpc: '2.0', id: i + 1, method: 'tools/list' }))) });
+
+test('every call in a batch counts towards the limit, and the refusal says when to come back', async () => {
+  const { token: t } = await token();
+  for (let i = 0; i < 3; i++) assert.equal((await batch(t, 100)).status, 200);
+  const over = await batch(t, 1);
+  assert.equal(over.status, 429);
+  const wait = Number(over.headers.get('retry-after'));
+  assert.ok(wait > 0 && wait <= 60, `Retry-After ${wait}`);
+  assert.match((await over.json() as any).message, /about 1 minute\./);
+});
+
+test('the page API refuses a search long enough to stall the server, and reads an empty number as no limit', async () => {
+  const { token: t } = await token({ allergens: [] });
+  assert.equal((await call('GET', `/api/restaurants?query=${'zq+'.repeat(60)}`, { token: t })).status, 400);
+  const all = await call('GET', '/api/restaurants', { token: t });
+  assert.equal((await call('GET', '/api/restaurants?max_price=', { token: t })).total_restaurants, all.total_restaurants);
+  const prices: number[] = (await call('GET', '/api/restaurants?sort=price', { token: t })).restaurants.map((r: any) => r.dishes[0].price);
+  assert.equal(prices[0], Math.min(...prices), 'cheapest first');
+});
+
+test('an unknown API path answers in JSON, health reads the database, and logging out ends the token', async () => {
+  const lost = await call('GET', '/api/nope');
+  assert.deepEqual([lost.status, lost.error], [404, 'not_found']);
+  assert.equal((await call('GET', '/api/health')).ok, true);
+  const { token: web } = await call('POST', '/api/signup', { body: { ...PROFILE, email: 'out@example.com', password: 'password1' } });
+  assert.equal((await call('DELETE', '/api/session', { token: web })).status, 204);
+  assert.equal((await call('GET', '/api/me', { token: web })).status, 401);
+  assert.equal((await call('DELETE', '/api/session', { token: (await token()).token })).status, 403, 'a test token is not a login');
+});
+
+test('a wrong field is named in plain words, and half an emoji is refused before it reaches the database', async () => {
+  assert.match((await token({ budget: 2_000_000 })).message, /^budget: /);
+  const { token: t } = await token();
+  const res = await fetch(`${base}/api/chat`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${t}` }, body: '{"message":"hello \\ud800"}' });
+  assert.equal(res.status, 400);
 });

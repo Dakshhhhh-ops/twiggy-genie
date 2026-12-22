@@ -2,7 +2,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { User } from './auth.ts';
 import type { Commerce } from './commerce.ts';
-import { AppError, DIETS, parseAllergens } from './rules.ts';
+import { AppError, DIETS, logError, parseAllergens } from './rules.ts';
 
 const Restaurant = z.object({
   restaurant_id: z.string(), name: z.string(), city: z.string(), cuisine: z.string(), rating: z.number(), open_hours: z.string(), is_open: z.boolean(),
@@ -36,8 +36,9 @@ async function reply(run: () => unknown) {
     const data = (await run()) as Record<string, unknown>;
     return { structuredContent: data, content: [{ type: 'text' as const, text: JSON.stringify(data) }] };
   } catch (e) {
-    if (!(e instanceof AppError)) console.error(e); // the details stay in our log
-    const { code, message } = e instanceof AppError ? e : { code: 'internal', message: 'Something went wrong. Nothing was ordered.' };
+    if (!(e instanceof AppError)) logError(e); // the details stay in our log
+    // We cannot know how far the work got, so we do not claim that nothing was ordered.
+    const { code, message } = e instanceof AppError ? e : { code: 'internal', message: 'Something went wrong. Call track_order to see whether an order was placed.' };
     return { isError: true, content: [{ type: 'text' as const, text: JSON.stringify({ error: code, message }) }] };
   }
 }

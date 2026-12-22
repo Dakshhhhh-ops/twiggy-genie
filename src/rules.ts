@@ -5,6 +5,8 @@ export class AppError extends Error {
   code: string; status: number;
   constructor(code: string, message: string, status = 400) { super(message); this.code = code; this.status = status; }
 }
+/** An unexpected error, for our log: its code and message only. The whole error can carry query values such as chat text. */
+export const logError = (e: unknown) => console.error(`error ${(e as { code?: string })?.code ?? ''}: ${(e as Error)?.message ?? e}`);
 
 export const DIETS = ['veg', 'jain', 'eggetarian', 'nonveg'] as const;
 export type Diet = (typeof DIETS)[number];
