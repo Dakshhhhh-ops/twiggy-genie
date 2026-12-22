@@ -45,11 +45,12 @@ const llm: Llm = async (messages, tools, onText, options) => {
   }
 };
 
-const { base, close } = await serve(llm);
+const { base, close, reset } = await serve(llm);
 console.warn = () => {}; // Moving to the next model is normal here.
 for (const intent of intents.filter((i) => (only ? only.includes(i.id) : !results.some((r) => r.id === i.id)))) {
   waited = usd = tokens = 0;
   models = new Set();
+  await reset();
   const { error, seen, calls, ms, start } = await converse(base, intent);
   if (error) {
     console.log(`Stopped at intent ${intent.id}: ${error} Run again later to continue.`);
