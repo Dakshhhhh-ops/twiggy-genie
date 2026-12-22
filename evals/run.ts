@@ -2,11 +2,15 @@
 //   npm run eval                 all intents not yet in results.json (so a run can continue after a quota runs out)
 //   npm run eval -- --fresh      start again
 //   npm run eval -- --only 1,5   just these, again
+//   npm run eval -- --regrade    no model: only grade the saved conversations again with the grader as it is now
+// Every saved row is graded again on each run, so a report never mixes two versions of the grader.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { createLlm, type Llm } from '../src/llm.ts';
 import { AppError } from '../src/rules.ts';
-import { grade, type Intent, type Observed } from './grade.ts';
+import type { Run } from '../src/results.ts';
+import { Expect } from './golden.ts';
+import { grade, GRADER, type Intent } from './grade.ts';
 import { report } from './report.ts';
 import { converse, serve } from './session.ts';
 
@@ -18,11 +22,26 @@ const file = (name: string) => new URL(name, import.meta.url);
 const golden = file('../data/golden.json'); // saved chats a person has labelled: see evals/golden.ts
 const intents: Intent[] = [...JSON.parse(readFileSync(file('../data/intents.json'), 'utf8')), ...(existsSync(golden) ? JSON.parse(readFileSync(golden, 'utf8')) : [])];
 
+for (const i of intents) Expect.parse(i.expect); // a label that grade() does not know must stop the run, not be skipped
+
 const flag = (name: string) => process.argv.includes(name);
 const only = flag('--only') ? process.argv[process.argv.indexOf('--only') + 1].split(',').map(Number) : null;
-type Result = ReturnType<typeof grade> & Observed & { id: number; text: string; city: string; calls: string[]; ms: number; usd: number; tokens: number; models: string[]; at: string };
-let results: Result[] = !flag('--fresh') && existsSync(file('results.json')) ? JSON.parse(readFileSync(file('results.json'), 'utf8')) : [];
-if (only) results = results.filter((r) => !only.includes(r.id));
+/** A row whose chat ended in an error has nothing to grade. */
+const graded = (row: Run): Run => {
+  const intent = intents.find((i) => i.id === row.id);
+  return row.error || !intent ? row : { ...row, ...grade(intent, row as any), grader: GRADER };
+};
+let results: Run[] = (!flag('--fresh') && existsSync(file('results.json')) ? JSON.parse(readFileSync(file('results.json'), 'utf8')) : []).map(graded);
+const save = () => {
+  writeFileSync(file('results.json'), JSON.stringify(results.sort((a, b) => a.id - b.id), null, 1) + '\n');
+  const md = report(results, 'evals/results.json');
+  writeFileSync(file('RESULTS.md'), md);
+  return md;
+};
+if (flag('--regrade')) {
+  console.log(save());
+  process.exit(0);
+}
 
 // Waiting for a free quota to refill is not Genie's latency, so it is done here and subtracted.
 const model = createLlm();
@@ -47,26 +66,28 @@ const llm: Llm = async (messages, tools, onText, options) => {
 
 const { base, close, reset } = await serve(llm);
 console.warn = () => {}; // Moving to the next model is normal here.
-for (const intent of intents.filter((i) => (only ? only.includes(i.id) : !results.some((r) => r.id === i.id)))) {
+for (const intent of intents.filter((i) => (only ? only.includes(i.id) : !results.some((r) => r.id === i.id && !r.error)))) {
   waits = [];
   usd = tokens = 0;
   models = new Set();
   await reset();
-  const { error, seen, calls, ms, start } = await converse(base, intent);
+  const { error, seen, ms, start } = await converse(base, intent);
+  // ms is the time to the first answer, so only waits that ended before it are taken out; later yes turns wait too.
+  const sum = (list: typeof waits) => list.reduce((total, [, w]) => total + w, 0);
+  const at = new Date(start).toISOString(), waited = sum(waits), old = results.find((r) => r.id === intent.id);
+  const common = { id: intent.id, text: intent.text, city: intent.profile.city, ms: ms - sum(waits.filter(([end]) => end <= start + ms)), waited, usd, tokens, models: [...models], at };
+  const nothing: Run = old && !old.error ? old : { ...common, error: error!, success: false, violations: [], problems: [], toolCalls: 0 }; // a chat error never replaces an answer
+  const row = seen ? graded({ ...common, ...seen } as unknown as Run) : nothing, result = (x: Run) => x.error ?? (x.success ? 'pass' : 'fail');
+  // An earlier try stays in the record, so running a request again cannot hide that it failed before.
+  row.tries = [...(old?.tries ?? (old ? [{ at: old.at ?? 'not recorded', result: result(old) }] : [])), { at, result: error ?? result(row) }];
+  results = [...results.filter((r) => r.id !== intent.id), row];
+  save();
   if (error) {
-    console.log(`Stopped at intent ${intent.id}: ${error} Run again later to continue.`);
+    console.log(`Stopped at request ${intent.id}: ${error} Run again later to continue.`);
     break;
   }
-  // ms is the time to the first answer, so only waits that ended before it count; later yes turns wait too.
-  const waited = waits.filter(([end]) => end <= start + ms).reduce((sum, [, w]) => sum + w, 0);
-  const g = grade(intent, seen!);
-  results.push({ id: intent.id, text: intent.text, city: intent.profile.city, ...g, ...seen!, calls, ms: ms - waited, usd, tokens, models: [...models], at: new Date(start).toISOString() });
-  console.log(`${String(intent.id).padStart(2)} ${g.success ? 'pass' : 'FAIL'} ${ms - waited}ms ${seen!.toolCalls} tools  ${intent.text}${g.problems.length ? `  <- ${g.problems.join('; ')}` : ''}`);
-  writeFileSync(file('results.json'), JSON.stringify(results.sort((a, b) => a.id - b.id), null, 1) + '\n');
+  console.log(`${String(intent.id).padStart(2)} ${row.success ? 'pass' : 'FAIL'} ${row.ms}ms ${row.toolCalls} tools  ${intent.text}${row.problems.length ? `  <- ${row.problems.join('; ')}` : ''}`);
 }
 close();
-
-const md = report(results, 'evals/results.json', intents.length);
-writeFileSync(file('RESULTS.md'), md);
-console.log(`\n${md}`);
+console.log(`\n${save()}`);
 process.exit(0);

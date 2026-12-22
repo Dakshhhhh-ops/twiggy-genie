@@ -401,30 +401,23 @@ function table(head, lines) {
   return el('table', {}, ...(head ? [el('thead', {}, el('tr', {}, ...head.map((h) => el('th', { scope: 'col', textContent: h }))))] : []),
     el('tbody', {}, ...lines.map(([first, ...rest]) => el('tr', {}, el('th', { scope: 'row', textContent: first }), ...rest.map((c) => el('td', { textContent: c }))))));
 }
+/** The numbers and notes are made on the server (src/results.ts), the same ones as in evals/RESULTS.md. Without a published run the section stays hidden. */
 async function showEvals() {
-  const { published, intents, runs } = await read('/api/evals');
-  if (!published || !runs.length) {
-    return $('evals').replaceChildren(
-      el('p', { textContent: 'Not published yet. The full run with real models is not finished, so there are no numbers to show.' }),
-      el('p', {}, 'The runner is ', source('evals/run.ts'), ' and the grader is ', source('evals/grade.ts'), '.'));
-  }
-  const mean = (f) => runs.reduce((sum, r) => sum + f(r), 0) / runs.length;
-  const times = runs.map((r) => r.ms).sort((a, b) => a - b), secs = (ms) => `${(ms / 1000).toFixed(1)} s`;
-  const failed = runs.filter((r) => !r.success), passed = runs.length - failed.length;
+  const e = await read('/api/evals');
+  if (!e.published) return;
+  const part = (title, head, rows) => (rows.length ? [el('h3', { textContent: title }), table(head, rows)] : []);
   $('evals').replaceChildren(
+    el('h2', { textContent: 'Our test results, failures included' }),
     el('p', {}, 'The contest\'s sample requests, sent to the real chat with real models. The grader, ', source('evals/grade.ts'), ', shares no code with the server.'),
-    table(null, [
-      ['Requests run', `${runs.length} of ${intents}`],
-      ['Did what was asked', `${passed} of ${runs.length} (${Math.round((passed / runs.length) * 100)}%)`],
-      ['Rules broken', runs.reduce((n, r) => n + r.violations.length, 0)],
-      ['Average tool calls before the yes', mean((r) => r.toolCalls).toFixed(1)],
-      ['Time to the first answer', `median ${secs(times[times.length >> 1])}, slowest ${secs(times.at(-1))}`],
-      // A model without a known price is saved as null, because JSON has no NaN.
-      ['Cost per request at list price', runs.some((r) => r.usd === null) ? 'not known for every model used' : `$${mean((r) => r.usd).toFixed(5)}`],
-    ]),
-    el('h3', { textContent: failed.length ? `What failed (${failed.length})` : 'Nothing failed in this run' }),
-    ...(failed.length ? [table(['Request', 'What went wrong'], failed.map((r) => [`${r.id}. ${r.text} (${r.city})`, r.problems.join('; ')]))] : []),
-    el('details', { className: 'trace' }, el('summary', { textContent: `All ${runs.length} answers` }),
-      table(['Request', 'Result', 'Genie said'], runs.map((r) => [`${r.id}. ${r.text}`, r.success ? 'Pass' : 'Fail', r.reply]))));
+    table(null, e.headline),
+    el('h3', { textContent: 'What these numbers do and do not mean' }),
+    el('ul', {}, ...e.notes.map((n) => el('li', { textContent: n }))),
+    ...(e.failures.length ? part(`What failed (${e.failures.length})`, ['Request', 'What went wrong'], e.failures) : [el('h3', { textContent: 'Nothing failed in this run' })]),
+    ...part('By sentence', ['Sentence', 'Passed', 'Failed in'], e.templates),
+    ...part('By model', ['Models that answered', 'Passed', 'Broke a rule'], e.models),
+    ...part('Saved chats, not counted above', ['Request', 'Result', 'What went wrong'], e.saved),
+    ...part('Chat errors and repeated tries', ['Request', 'Every try, in order'], e.repeats),
+    el('details', { className: 'trace' }, el('summary', { textContent: `All ${e.answers.length} answers` }), table(['Request', 'Result', 'Genie said'], e.answers)));
+  $('evals').hidden = false;
 }
-showEvals().catch(() => $('evals').replaceChildren(el('p', { textContent: 'The results could not be loaded. Reload the page to try again.' })));
+showEvals().catch((e) => console.error('The test results could not be loaded.', e));

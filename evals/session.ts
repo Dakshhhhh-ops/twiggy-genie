@@ -30,23 +30,35 @@ export async function converse(base: string, intent: Intent) {
   };
   const { token } = await (await send('POST', '/api/eval/token', '', intent.profile)).json() as any;
   const orders = async () => ((await (await send('GET', '/api/orders', token)).json()) as any).orders;
+  const failed = (events: any[], start: number, ms: number) => ({ error: last(events, 'error').message as string, start, ms, seen: null });
 
+  for (const earlier of intent.before ?? []) {
+    const events = await say(token, earlier);
+    if (last(events, 'error')) return failed(events, Date.now(), 0);
+  }
+  const had = (await orders()).length;
   const start = Date.now();
   const first = await say(token, intent.text);
   const ms = Date.now() - start;
-  const calls = first.filter((e) => e.type === 'tool');
-  if (last(first, 'error')) return { error: last(first, 'error').message as string, ms, start, calls: [], seen: null };
+  if (last(first, 'error')) return failed(first, start, ms);
+  // Tool calls run one after the other, so the nth result belongs to the nth call.
+  const results = first.filter((e) => e.type === 'tool_result');
+  const calls = first.filter((e) => e.type === 'tool').map((e, n) => ({ text: `${e.name} ${JSON.stringify(e.args)}`, ok: results[n]?.ok }));
   const seen: Observed = {
     reply: last(first, 'message').text, cart: last(first, 'cart').cart, previewed: !!last(first, 'preview'),
-    toolCalls: calls.length, orderedBeforeYes: (await orders()).length, askedTwice: false, order: null,
+    toolCalls: calls.length, orderedBeforeYes: (await orders()).length - had, askedTwice: false, order: null,
+    calls: calls.map((c) => c.text), refused: calls.filter((c) => !c.ok).map((c) => c.text),
   };
+  seen.replies = [seen.reply];
   if (seen.previewed) {
     const yes = await say(token, 'yes');
-    if (last(yes, 'error')) return { error: last(yes, 'error').message as string, ms, start, calls: [], seen: null };
-    seen.askedTwice = !!last(yes, 'preview')?.again && !(await orders()).length;
+    if (last(yes, 'error')) return failed(yes, start, ms);
+    seen.askedTwice = !!last(yes, 'preview')?.again && (await orders()).length === had;
     const again = seen.askedTwice ? await say(token, 'yes') : [];
-    if (last(again, 'error')) return { error: last(again, 'error').message as string, ms, start, calls: [], seen: null };
+    if (last(again, 'error')) return failed(again, start, ms);
+    seen.replies.push(...[yes, again].flatMap((events) => last(events, 'message')?.text ?? []));
     seen.order = (await orders())[0] ?? null;
   }
-  return { error: null, ms, start, seen, calls: calls.map((e) => `${e.name} ${JSON.stringify(e.args)}`) };
+  seen.orders = (await orders()).length - had;
+  return { error: null, ms, start, seen };
 }
