@@ -7,8 +7,9 @@ import { ALLERGENS, AppError, blockedReason as rule, namesAllergen, orderStatus,
 
 export interface Restaurant { id: string; name: string; city: string; cuisine: string; lat: number; lng: number; rating: number; open_hours: string; is_open: boolean }
 export interface SearchInput {
-  query?: string; cuisine?: string; diet?: Diet; exclude_allergens?: string[]; max_price?: number; min_rating?: number;
-  max_eta_minutes?: number; min_spice?: number; max_spice?: number; limit?: number; sort?: 'rating' | 'price';
+  // null means the same as left out: many models fill in every argument.
+  query?: string | null; cuisine?: string | null; diet?: Diet | null; exclude_allergens?: string[]; max_price?: number | null; min_rating?: number | null;
+  max_eta_minutes?: number | null; min_spice?: number | null; max_spice?: number | null; limit?: number | null; sort?: 'rating' | 'price' | null;
 }
 export const REASK_ABOVE = 2000;
 const CONFIRMATION_MINUTES = 10;
@@ -106,7 +107,7 @@ export async function createCommerce(db: Db) {
     // Every restaurant name ends in a number. The full name, as whole words, means that one place; any other number is how many to order.
     const place = restaurants.values().find((r) => ` ${wordsOf(asked).join(' ')} `.includes(` ${r.name.toLowerCase()} `));
     const said = readQuery(place ? asked.replace(new RegExp(`\\b${wordsOf(place.name).join('\\W+')}\\b`), ' ') : asked);
-    const { words } = said, diets = [input.diet, ...said.diets].filter((d) => d !== undefined);
+    const { words } = said, diets = [input.diet, ...said.diets].filter((d) => d != null);
     const f = {
       ...input, exclude_allergens: [...(input.exclude_allergens ?? []), ...said.allergens],
       min_spice: input.min_spice ?? said.min_spice, max_spice: input.max_spice ?? said.max_spice,
@@ -182,11 +183,11 @@ export async function createCommerce(db: Db) {
 
   function menu(user: User, restaurantId: string) {
     const r = restaurantOf(restaurantId);
-    const travel = travelMinutes(r, user);
+    const travel = r.city === user.city ? travelMinutes(r, user) : null; // another city would be thousands of minutes away
     return {
       ...restaurantView(r),
       dishes: (menus.get(r.id) ?? []).map((d) => ({
-        ...dishView(d), eta_minutes: d.prep_minutes + travel, blocked_reason: refusal(user, d)?.message ?? null,
+        ...dishView(d), eta_minutes: travel === null ? null : d.prep_minutes + travel, blocked_reason: refusal(user, d)?.message ?? null,
       })),
     };
   }

@@ -1,8 +1,8 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import type { User } from './auth.ts';
+import { Profile, type User } from './auth.ts';
 import type { Commerce } from './commerce.ts';
-import { AppError, DIETS, logError, parseAllergens } from './rules.ts';
+import { AppError, logError, parseAllergens } from './rules.ts';
 
 const Restaurant = z.object({
   restaurant_id: z.string(), name: z.string(), city: z.string(), cuisine: z.string(), rating: z.number(), open_hours: z.string(), is_open: z.boolean(),
@@ -53,23 +53,23 @@ export function buildMcpServer(shop: ToolShop, user: User, options: { groups?: b
   const read = { readOnlyHint: true, openWorldHint: false };
 
   server.registerTool('search_restaurants', {
-    description: 'Find open restaurants in the user\'s city with dishes that match every filter. Dishes that break the user\'s diet or allergens are left out.',
+    description: 'Find open restaurants in the user\'s city with dishes that match every filter. The city always comes from the user\'s profile and cannot be set here. Dishes that break the user\'s diet or allergens are left out.',
     inputSchema: {
-      query: z.string().max(100).optional().describe('Only words from a dish or restaurant name, e.g. "paneer biryani". Leave it out for moods and meals such as light, lunch or spicy; use the filters.'),
-      cuisine: z.string().max(50).optional().describe('South Indian, North Indian, Chinese, Street Food, Healthy, Seafood, Biryani or Desserts'),
-      diet: z.enum(DIETS).optional().describe('Narrow further than the profile, for this search only'),
-      exclude_allergens: z.array(z.string()).optional().describe('Avoid these as well as the profile allergens'),
-      max_price: z.number().positive().optional().describe('Highest price for one dish, in rupees'),
-      min_rating: z.number().min(0).max(5).optional().describe('Lowest restaurant rating'),
-      max_eta_minutes: z.number().positive().optional().describe('Preparation plus travel'),
-      min_spice: z.number().int().min(0).max(5).optional().describe('0 is not spicy, 5 is hottest; "spicy" means 3 or more'),
-      max_spice: z.number().int().min(0).max(5).optional(),
-      sort: z.enum(['rating', 'price']).optional().describe('"price" puts the cheapest first; the default is best rated first'),
-      limit: z.number().int().min(1).max(20).optional(),
+      query: z.string().max(100).nullish().describe('Words from a dish or restaurant name in English letters, e.g. "paneer biryani" or "biryani without chicken". Every word must match, so search for one dish at a time. Use the filters for everything else.'),
+      cuisine: z.string().max(50).nullish().describe('South Indian, North Indian, Chinese, Street Food, Healthy, Seafood, Biryani or Desserts'),
+      diet: Profile.shape.diet.nullish().describe('Narrow further than the profile, for this search only. Spellings such as "vegetarian" and "non-veg" work too. "nonveg" allows every dish; for meat dishes only, write "non-veg" in the query'),
+      exclude_allergens: Profile.shape.allergens.describe('Avoid these as well as the profile allergens'),
+      max_price: z.number().positive().nullish().describe('Highest price for one dish, in rupees'),
+      min_rating: z.number().min(0).max(5).nullish().describe('Lowest restaurant rating'),
+      max_eta_minutes: z.number().positive().nullish().describe('Preparation plus travel'),
+      min_spice: z.number().int().min(0).max(5).nullish().describe('0 is not spicy, 5 is hottest; "spicy" means 3 or more'),
+      max_spice: z.number().int().min(0).max(5).nullish().describe('"not spicy" means 2 or less'),
+      sort: z.enum(['rating', 'price']).nullish().describe('"price" puts the cheapest first; the default is best rated first. Dishes above the user\'s budget come last unless max_price is set'),
+      limit: z.number().int().min(1).max(20).nullish().describe('How many restaurants to return, 8 when left out. total_restaurants counts all that match'),
     },
     outputSchema: {
       restaurants: z.array(Restaurant.extend({
-        matching_dishes: z.number().describe('Only the first 5 are listed; use filters, sort or get_menu for the rest'), 
+        matching_dishes: z.number().describe('How many dishes match here. At most the first 5 are in "dishes"; use filters, sort or get_menu for the rest'), 
         dishes: z.array(Dish.extend({ over_budget: z.boolean().optional().describe('This dish alone costs more than user_budget. Left out when no budget is set') })),
       })), total_restaurants: z.number(), dishes_hidden_by_diet_or_allergens: z.number(),
       user_budget: z.number().nullable().describe('For the whole order, in rupees. Above it, the user is asked twice.'),
@@ -78,12 +78,14 @@ export function buildMcpServer(shop: ToolShop, user: User, options: { groups?: b
         .describe('When the match is blocked for this user: dishes they can have from the same restaurants'),
     },
     annotations: read,
-  }, (a) => reply(() => shop.search(user, { ...a, exclude_allergens: parseAllergens(a.exclude_allergens ?? []) })));
+  }, (a) => reply(() => shop.search(user, { ...a, exclude_allergens: parseAllergens(a.exclude_allergens) })));
 
   server.registerTool('get_menu', {
     description: 'Full menu of one restaurant. A dish with a blocked_reason cannot be ordered by this user.',
     inputSchema: { restaurant_id: z.string().describe('e.g. R001') },
-    outputSchema: Restaurant.extend({ dishes: z.array(Dish.extend({ blocked_reason: z.string().nullable() })) }).shape,
+    outputSchema: Restaurant.extend({ dishes: z.array(Dish.extend({
+      eta_minutes: z.number().nullable().describe('null when the restaurant is in another city and cannot deliver'), blocked_reason: z.string().nullable(),
+    })) }).shape,
     annotations: read,
   }, (a) => reply(() => shop.menu(user, a.restaurant_id)));
 
