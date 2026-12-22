@@ -70,5 +70,5 @@ async function readStream(res: Response, onText: (d: string) => void): Promise<R
       }
     }
   }
-  return { content, usage, ...(calls.length && { tool_calls: calls }) };
+  return { content, usage, ...(calls.length && { tool_calls: calls.filter(Boolean) }) }; // The model may skip a number.
 }

@@ -67,3 +67,10 @@ test('when every model fails, the person is told that Genie is busy', async () =
   await assert.rejects(run(), busy);
   assert.equal(asked.length, 2);
 });
+
+test('a tool call whose number skips one leaves no hole in the list', async () => {
+  script = [stream(tool(1, 'view_cart', '{}'), DONE)];
+  const { tool_calls } = await run();
+  assert.deepEqual(tool_calls!.map((c) => c.function.name), ['view_cart']);
+  assert.equal(JSON.stringify(tool_calls).includes('null'), false);
+});
