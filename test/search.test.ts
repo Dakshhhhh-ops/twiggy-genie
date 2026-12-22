@@ -1,0 +1,68 @@
+// How search reads natural words. Expected dishes are worked out from the data files, never from the server's own answer.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import type { AddressInfo } from 'node:net';
+import { after, test } from 'node:test';
+import { createApp } from '../src/app.ts';
+import type { Restaurant } from '../src/commerce.ts';
+import { openDb } from '../src/db.ts';
+import type { Dish } from '../src/rules.ts';
+
+const read = (file: string) => JSON.parse(readFileSync(new URL(`../data/${file}.json`, import.meta.url), 'utf8'));
+const places: Restaurant[] = read('restaurants'), dishes: Dish[] = read('dishes');
+const shop = new Map(places.map((r) => [r.id, r]));
+
+const http = (await createApp(await openDb(), async () => ({ content: '' }))).listen(0);
+await new Promise((r) => http.once('listening', r));
+after(() => http.close());
+const base = `http://localhost:${(http.address() as AddressInfo).port}`;
+const post = async (path: string, body: object, token?: string) => (await fetch(base + path, {
+  method: 'POST', body: JSON.stringify(body),
+  headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...(token && { authorization: `Bearer ${token}` }) },
+})).json() as Promise<any>;
+
+/** One client for one profile. Everything goes through POST /mcp, as in the contest's own tests. */
+async function client(profile: object = {}) {
+  const { token } = await post('/api/eval/token', { diet: 'nonveg', allergens: [], city: 'Mumbai', ...profile });
+  const rpc = async (method: string, params: object = {}) => (await post('/mcp', { jsonrpc: '2.0', id: 1, method, params }, token)).result;
+  const call = async (name: string, args: object) => {
+    const r = await rpc('tools/call', { name, arguments: args });
+    return r.isError ? { error: r.content[0].text } : r.structuredContent;
+  };
+  return { rpc, call, search: (query: string, more: object = {}) => call('search_restaurants', { query, limit: 20, ...more }) };
+}
+/** Open restaurants in the city that sell a dish the test asks for, from the data files. */
+const sellers = (city: string, wanted: (d: Dish) => boolean) =>
+  [...new Set(dishes.filter((d) => shop.get(d.restaurant_id)!.city === city && shop.get(d.restaurant_id)!.is_open && wanted(d)).map((d) => d.restaurant_id))].sort();
+const ids = (r: any) => r.restaurants.map((x: any) => x.restaurant_id).sort();
+const listed = (r: any): Dish[] => r.restaurants.flatMap((x: any) => x.dishes);
+const named = (...words: string[]) => (d: Dish) => words.every((w) => d.name.toLowerCase().includes(w));
+/** The search finds exactly the restaurants the data says it should, and lists only such dishes. */
+function finds(r: any, city: string, wanted: (d: Dish) => boolean, why: string) {
+  const want = sellers(city, wanted);
+  assert.ok(want.length, `${why}: the data has none, so this proves nothing`);
+  assert.deepEqual(ids(r), want.slice(0, 20), why);
+  for (const { dish_id } of listed(r) as any[]) assert.ok(wanted(dishes.find((d) => d.id === dish_id)!), `${why}: ${dish_id}`);
+}
+
+test('a number in a search is how many to order, and plurals are the same dish', async () => {
+  const { search } = await client();
+  for (const q of ['10 paneer biryani', '10 paneer biryanis', 'Paneer Biryanis 10']) finds(await search(q), 'Mumbai', named('paneer', 'biryani'), q);
+  const { search: chennai } = await client({ city: 'Chennai' });
+  finds(await chennai('2 prawn curries'), 'Chennai', named('prawn curry'), 'curries');
+});
+
+test('a full restaurant name means that restaurant only', async () => {
+  const { search } = await client({ city: 'Bengaluru' });
+  const seven = places.find((r) => r.name === 'Dosa Junction 7')!;
+  assert.ok(places.some((r) => r.name === 'Dosa Junction 97' && r.city === seven.city && r.is_open), 'the pair this test is about');
+  assert.deepEqual(ids(await search('Dosa Junction 7')), [seven.id]);
+  const sold = dishes.find((d) => d.restaurant_id === seven.id)!.name.replace(/ \(.*/, '');
+  const two = await search(`2 ${sold}, Dosa Junction 7`);
+  assert.deepEqual(ids(two), [seven.id]);
+  assert.ok(listed(two).every(named(sold.toLowerCase())));
+  assert.deepEqual(ids(await search('dosa junction')), places.filter((r) => r.city === 'Bengaluru' && r.is_open && r.name.startsWith('Dosa Junction')).map((r) => r.id).sort());
+  const far = await (await client({ city: 'Pune' })).search('Dosa Junction 7');
+  assert.deepEqual(far.restaurants, []);
+  assert.match(far.note, /Dosa Junction 7 is in Bengaluru/);
+});

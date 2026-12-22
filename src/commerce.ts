@@ -17,6 +17,10 @@ const BUDGET_WORDS = /^(?:\d+k?|under|below|within|less|than|more|upto|up|to|at|
 const CANCELLABLE = ['PLACED', 'ACCEPTED'];
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i; // checked before Postgres sees it, so a bad id is a clear error
 const DIET_NAMES: Record<Diet, string> = { veg: 'vegetarian', jain: 'Jain', eggetarian: 'eggetarian', nonveg: 'non-vegetarian' };
+/** The words of a text, without punctuation. */
+const wordsOf = (text: string) => text.toLowerCase().match(/[a-z0-9]+/g) ?? [];
+/** "biryanis" and "curries" become the start of "biryani" and "curry". */
+const singular = (w: string) => (w.length > 3 ? w.replace(/(?:ie)?s$/, '') : w);
 const words = (list: string[]) => list.join(', ').replaceAll('_', ' ');
 
 /** The profile rule, plus anything stricter the user said in chat. */
@@ -50,7 +54,10 @@ export async function createCommerce(db: Db) {
     // Models also send a diet or a dish as the cuisine, so a cuisine nobody has is read as search words.
     const cuisine = (input.cuisine ?? '').toLowerCase();
     const isCuisine = restaurants.values().some((r) => r.cuisine.toLowerCase().includes(cuisine));
-    const query = `${input.query ?? ''} ${isCuisine ? '' : cuisine}`.toLowerCase()
+    const asked = `${input.query ?? ''} ${isCuisine ? '' : cuisine}`.toLowerCase();
+    // Every restaurant name ends in a number. The full name, as whole words, means that one place; any other number is how many to order.
+    const place = restaurants.values().find((r) => ` ${wordsOf(asked).join(' ')} `.includes(` ${r.name.toLowerCase()} `));
+    const query = (place ? asked.replace(new RegExp(`\\b${wordsOf(place.name).join('\\W+')}\\b`), ' ') : asked)
       .replace(/\bveg (?=food|dish|meal|lunch|dinner|breakfast|snack)/, 'vegetarian '); // but "veg biryani" is a name
     const said = statedLimits(query, { allergens: [] });
     const f = {
@@ -60,7 +67,7 @@ export async function createCommerce(db: Db) {
       max_spice: input.max_spice ?? (/\b(not|less|non)[ -]spicy\b/.test(query) ? 2 : undefined),
       max_price: Math.min(input.max_price ?? Infinity, said.budget ?? Infinity),
     };
-    const words = query.split(/[^a-z0-9]+/).filter((w) => w && !FILLER.has(w) && !(said.budget && BUDGET_WORDS.test(w)) && !namesAllergen(w, said.allergens)).map((w) => (w.length > 3 ? w.replace(/s$/, '') : w));
+    const words = wordsOf(query).filter((w) => !/^\d+$/.test(w) && !FILLER.has(w) && !(said.budget && BUDGET_WORDS.test(w)) && !namesAllergen(w, said.allergens)).map(singular);
     // "biryani" means the food, not a dessert from "Biryani Hub". Restaurant names count only when a word like "hub" is in no dish name.
     const namesRestaurant = words.some((w) => !dishes.values().some((d) => dishText(d).includes(w)));
     const searchText = namesRestaurant ? fullText : dishText;
@@ -69,7 +76,7 @@ export async function createCommerce(db: Db) {
     const found = [];
     const best = (a: { price: number; rating: number }, b: typeof a) => (f.sort === 'price' && a.price - b.price) || b.rating - a.rating;
     for (const r of restaurants.values()) {
-      if (r.city !== user.city) continue;
+      if (r.city !== user.city || (place && r !== place)) continue;
       const fits = r.rating >= (f.min_rating ?? 0) && (!isCuisine || r.cuisine.toLowerCase().includes(cuisine));
       const travel = travelMinutes(r, user);
       const matches = [];
@@ -101,6 +108,7 @@ export async function createCommerce(db: Db) {
     }
     /** An empty result alone makes a model guess the reason, so say it. */
     function whyEmpty() {
+      if (place && place.city !== user.city) return `${place.name} is in ${place.city} and does not deliver in ${user.city}.`;
       const unknown = words.filter((w) => !dishes.values().some((d) => searchText(d).includes(w)));
       if (unknown.length) return `No dish or restaurant has "${unknown.join('", "')}" in its name. If that describes a mood or a meal, search again without it.`;
       const reasons = [
