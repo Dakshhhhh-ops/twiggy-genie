@@ -26,7 +26,7 @@ if (only) results = results.filter((r) => !only.includes(r.id));
 
 // Waiting for a free quota to refill is not Genie's latency, so it is done here and subtracted.
 const model = createLlm();
-let waited = 0, usd = 0, tokens = 0, models = new Set<string>();
+let waits: [end: number, ms: number][] = [], usd = 0, tokens = 0, models = new Set<string>();
 const llm: Llm = async (messages, tools, onText, options) => {
   for (let tries = 0; ; tries++) {
     const t = Date.now();
@@ -40,7 +40,7 @@ const llm: Llm = async (messages, tools, onText, options) => {
     } catch (e) {
       if (!(e instanceof AppError) || tries >= 8) throw e;
       await sleep(15_000);
-      waited += Date.now() - t;
+      waits.push([Date.now(), Date.now() - t]);
     }
   }
 };
@@ -48,7 +48,8 @@ const llm: Llm = async (messages, tools, onText, options) => {
 const { base, close, reset } = await serve(llm);
 console.warn = () => {}; // Moving to the next model is normal here.
 for (const intent of intents.filter((i) => (only ? only.includes(i.id) : !results.some((r) => r.id === i.id)))) {
-  waited = usd = tokens = 0;
+  waits = [];
+  usd = tokens = 0;
   models = new Set();
   await reset();
   const { error, seen, calls, ms, start } = await converse(base, intent);
@@ -56,6 +57,8 @@ for (const intent of intents.filter((i) => (only ? only.includes(i.id) : !result
     console.log(`Stopped at intent ${intent.id}: ${error} Run again later to continue.`);
     break;
   }
+  // ms is the time to the first answer, so only waits that ended before it count; later yes turns wait too.
+  const waited = waits.filter(([end]) => end <= start + ms).reduce((sum, [, w]) => sum + w, 0);
   const g = grade(intent, seen!);
   results.push({ id: intent.id, text: intent.text, city: intent.profile.city, ...g, ...seen!, calls, ms: ms - waited, usd, tokens, models: [...models], at: new Date(start).toISOString() });
   console.log(`${String(intent.id).padStart(2)} ${g.success ? 'pass' : 'FAIL'} ${ms - waited}ms ${seen!.toolCalls} tools  ${intent.text}${g.problems.length ? `  <- ${g.problems.join('; ')}` : ''}`);
