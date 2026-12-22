@@ -219,6 +219,8 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm, ideas: ReturnType<
       emit({ type: 'message', text: content });
     };
 
+    // Emptying a cart needs the user's word: the server refused a second restaurant in an earlier turn, and this message is what they said to it.
+    const maySwitch = chat.messages.some((m) => m.role === 'tool' && m.content.includes('"error":"different_restaurant"'));
     chat.messages.push({ role: 'user', content: text });
     try {
       if (waiting?.for === 'order' && isYes(text)) await order(waiting);
@@ -295,6 +297,7 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm, ideas: ReturnType<
           try {
             const args = parsed(c);
             if (!tools.some((t) => t.function.name === name)) throw new Error(`there is no tool ${name}`);
+            if (args.replace_cart && !maySwitch) throw new Error('replace_cart is refused. Call again without it; if the cart is from another restaurant, ask the user first');
             const r = await call(name === 'cancel_order' ? 'track_order' : name, args); // a cancel is only looked up here, see askToCancel
             content = r.ok ? forModel(name, r.data) : r.raw;
             if (r.ok && name === 'cancel_order') { toCancel = r.data; content = 'The app is asking the user to confirm. Nothing is cancelled yet.'; }

@@ -394,6 +394,15 @@ test('a yes orders only the total on the button, and a no is answered by code', 
   assert.doesNotMatch(changed, /preview_order/, 'a person is not told about tools');
 });
 
+test('the model cannot empty a cart before the user has answered', async () => {
+  const { token } = await mcp({});
+  const other = pick((d) => d.restaurant_id !== 'R001' && d.veg_type === 'veg'), swap = use('add_to_cart', { dish_id: other.id, replace_cart: true });
+  await say(token, 'a dosa', use('add_to_cart', { dish_id: 'D0001' }), { content: 'Crisp.' });
+  const kept = await say(token, `get me ${other.name}`, swap, use('add_to_cart', { dish_id: other.id }), swap, { content: 'Your cart has dishes from Chaat Hub 1. Shall I switch?' });
+  assert.deepEqual(kept.cart.items.map((i: any) => i.dish_id), ['D0001'], 'not even right after the refusal, in the same turn');
+  assert.deepEqual((await say(token, 'yes, switch', swap, { content: 'Switched.' })).cart.items.map((i: any) => i.dish_id), [other.id]);
+});
+
 test('cancelling needs the user\'s own word', () => {
   for (const t of ['cancel my order', 'mera order radd kar do', 'ऑर्डर कैंसिल कर दो', 'cancel it, I do not want it', 'call off my order', 'please call it off', 'I do not want the order anymore', 'can it be cancelled?']) assert.ok(wantsCancel(t), t);
   for (const t of ["please don't cancel my order", 'cancel mat karna', 'never cancel it', 'where is my order', 'that is rad', 'what is your cancellation policy?']) assert.ok(!wantsCancel(t), t);
