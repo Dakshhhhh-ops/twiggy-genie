@@ -34,6 +34,7 @@ export async function* events(res) {
     for (const p of parts) yield JSON.parse(p.slice(6));
   }
 }
-/** The checks the server ran for this exact cart, shown next to every yes. The text comes from server code, not the model. */
-export const checkList = (checks = []) => (checks.length ? el('details', { className: 'checks', open: true },
+/** The checks the server ran for this exact cart, shown next to every yes. The text comes from server code, not the model.
+ * On a small screen they start closed, so that the dish, the address and the allergens stay in view above the button. */
+export const checkList = (checks = []) => (checks.length ? el('details', { className: 'checks', open: !matchMedia('(max-width: 820px), (max-height: 500px)').matches },
   el('summary', { textContent: 'Checked by Twiggy for this cart' }), el('ul', {}, ...checks.map((c) => el('li', { textContent: c })))) : '');

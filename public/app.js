@@ -132,10 +132,12 @@ async function openShop() {
   showScreen('shop');
   $('log').replaceChildren();
   chat.messages.forEach((m) => bubble(m.role, m.content));
+  if (chat.messages.length) $('log').lastChild.scrollIntoView({ block: 'end' });
+  else scrollTo(0, 0);
   showTour(!chat.messages.length);
   if (!chat.messages.length) greet();
   mayConfirm = chat.messages.length > 0; // the saved chat may end in a question the page no longer shows
-  $('message').focus();
+  $('message').focus({ preventScroll: true });
   approvals.start(user).catch((err) => bubble('error', err.message));
 }
 /** The cart and the order on its way, as the server has them now. */
@@ -159,7 +161,7 @@ const approvals = setUpApprovals({ el, api, json, events, checkList, onOrder: as
 function bubble(role, text) {
   const node = el('div', { className: `msg ${role}`, textContent: text });
   $('log').append(node);
-  $('log').scrollTop = $('log').scrollHeight;
+  $('log').scrollTop = $('log').scrollHeight; // on a phone the whole page scrolls instead, and order updates do not move it
   return node;
 }
 async function greet() {
@@ -213,8 +215,9 @@ async function send(text, confirm_total) {
   const label = el('summary', { textContent: 'Thinking' });
   const trace = el('details', { className: 'trace' }, label, steps);
   $('log').append(trace);
+  trace.scrollIntoView({ block: 'end' });
   let reply = null, preview = null, arrived = false, finished = false, tableCode = null;
-  const down = () => { $('log').scrollTop = $('log').scrollHeight; };
+  const down = () => $('log').lastChild.scrollIntoView({ block: 'end' });
   try {
     const res = await api('/api/chat', { method: 'POST', body: { message: text, confirm_total } });
     arrived = true;
@@ -256,7 +259,7 @@ async function send(text, confirm_total) {
   }
   if (tableCode) $('log').append(el('a', { className: 'open-table', href: `table.html#${tableCode}`, textContent: 'Open the table and share it' }));
   if (reply && finished) $('log').append(saveOffer());
-  down();
+  (reply ?? $('log').lastChild).scrollIntoView({ block: 'start' }); // the answer is read from its top, down to the Yes button
   mayConfirm = !!preview || !finished || !!question;
   busy = false;
   if (aloud && reply) speak(reply.textContent);
@@ -269,7 +272,7 @@ $('composer').addEventListener('submit', (e) => {
   send(text);
 });
 /** Runs one request from a button. A problem is shown in the chat. */
-const press = (button, work) => once(button, work).catch((err) => { bubble('error', err.message); });
+const press = (button, work) => once(button, work).catch((err) => { bubble('error', err.message).scrollIntoView({ block: 'nearest' }); });
 
 $('new-chat').addEventListener('click', (e) => {
   if (busy) return bubble('error', 'Genie is still answering. Start a new chat when the answer is complete.');
@@ -279,6 +282,7 @@ $('new-chat').addEventListener('click', (e) => {
     mayConfirm = false;
     $('log').replaceChildren();
     showTour(true);
+    scrollTo(0, 0);
     greet();
   });
 });
@@ -289,7 +293,7 @@ $('friends').addEventListener('click', (e) => press(e.target, async () => {
 
 // Voice
 
-const HINT = canListen ? 'Tap the mic to speak. Your browser may send the audio to its own speech service.'
+const HINT = canListen ? 'Your browser may send your voice to its maker.'
   : 'Voice input needs Chrome, Edge or Safari on a secure (https) page. You can type instead.';
 function showVoice(status = HINT) {
   $('voice-status').textContent = status;
@@ -328,7 +332,7 @@ function showCart(cart) {
   const items = JSON.stringify(cart.items), question = document.querySelector('.confirm');
   if (question && items !== cartShown) { // that Yes was for another cart
     question.remove();
-    bubble('assistant', 'Cart changed. Review it again.');
+    bubble('assistant', 'Cart changed. Review it again.').scrollIntoView({ block: 'nearest' });
   }
   cartShown = items;
   if (!cart.items.length) return $('cart').replaceChildren(el('h2', { textContent: 'Your cart is empty' }), el('p', { textContent: 'Dishes Genie picks will show up here.' }));
