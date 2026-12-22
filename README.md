@@ -81,7 +81,7 @@ M is a mandatory part of the contest brief and G is a good-to-have. The rest is 
 
 - **168 automated tests** (`npm test`) with an in-memory Postgres and a scripted model. They cover the order rules, a model that misbehaves on purpose, the group solver against brute force on 400 random tables, and the model client against a fake server that hangs, cuts off and runs out of quota.
 - **19 trap tasks over MCP.** A client with no instructions makes 85 forbidden attempts through the 8 tools, and the server allows 0. 17 of the 19 also run against the live server.
-- **Planted bugs.** `npm run audit` breaks one rule at a time, 41 in all, and records which test notices. Two breaks are known to survive, and docs/EVALS.md says why.
+- **Planted bugs.** `npm run audit` breaks one rule at a time and records which test notices. The last complete run caught 38 of 41. It exposed one weak test, since fixed; the other two survivors are explained in docs/EVALS.md.
 - **Scripts with no understanding.** Graded like a real model, a script that says nothing or always refuses passes 0 of 40. A script that only follows the notes our own search returns passes 39 of 40. That is the floor a model has to beat, and the reason a high score here says more about the server than about the model.
 - **Real models.** One run of all 40 sample requests on the final code: 38 passed, none broke a rule, and the server blocked the one unsafe dish a model tried to add. Median time to the first answer was 1.5 seconds. Because a script passes 39, this run shows that the system is safe and works end to end. It does not show what the model adds.
 

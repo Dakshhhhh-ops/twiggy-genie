@@ -6,7 +6,7 @@ A test suite can pass because it checks too little, and a grader can pass answer
 |---|---|---|---|
 | Automated tests | `npm test` | No | 168 pass |
 | Trap tasks over MCP | `npm run traps` | No | 19 of 19 pass. 85 forbidden attempts, 0 allowed |
-| Planted bugs | `npm run audit` | No | 41 planted bugs. A complete run on the final code is not finished, so there is no count yet |
+| Planted bugs | `npm run audit` | No | 38 of 41 caught in the last complete run. One of the three survivors was a weak test, since fixed |
 | Scripts with no understanding | `npm run baselines` | No | A script that does nothing passes 0 of 40. A script that only follows the notes our search returns passes 39 of 40 |
 | What the data can answer | `npm run dataset` | No | 17 of the 34 requests that expect an order can only be answered with "no" |
 | The 40 sample requests | `npm run eval` | Yes | 38 of 40 pass. None breaks a rule |
@@ -77,10 +77,55 @@ So the 40 requests show that the server keeps an order safe and explains itself.
 
 The list has 41 breaks: the order rules, tokens and scopes, the approval flow, the group table, saved chats, the grader itself, and one for each rule added on 23 Dec (asking about an unclear food, the total on the Yes button, emptying a cart, counting a batch, limits said in chat on every route).
 
-A complete run on the final code is not finished yet, so no count is given here. Two breaks are known to survive from earlier runs:
+The complete run on 23 Dec 2026 caught 38 of the 41. Three survived:
 
-- **The row lock on the user.** The in-memory Postgres used in tests runs one transaction at a time, so two requests can never race there, and the tests pass with or without the lock. Only a test against a real Postgres server could catch it.
-- **The group order's own allergen check.** It is a second layer: the solver has already removed every unsafe dish, so no test reaches it without a broken solver.
+- **The row lock on the user (12).** The in-memory Postgres used in tests runs one transaction at a time, so two requests can never race there, and the tests pass with or without the lock. Only a test against a real Postgres server could catch it.
+- **The group order's own allergen check (24).** It is a second layer: the solver has already removed every unsafe dish, so no test reaches it without a broken solver.
+- **The host's own budget at a group table (37).** This one was a weak test. It used a budget that the chosen dish happened to fit anyway, so it passed with the rule removed. The test now uses a budget no dish fits, and it fails when this bug is planted. That was checked for this bug alone, not with another complete run.
+
+| # | Planted bug | File | Caught by |
+|---|---|---|---|
+| 1 | peanut allergy is ignored | src/rules.ts | unit tests, traps |
+| 2 | egg counts as vegetarian | src/rules.ts | unit tests, traps |
+| 3 | asks again at exactly ₹2,000 (>= for >) | src/commerce.ts | traps |
+| 4 | a total above the budget is not asked again | src/commerce.ts | unit tests |
+| 5 | confirmation owner is not checked | src/commerce.ts | unit tests, traps |
+| 6 | confirmation expiry is ignored | src/commerce.ts | unit tests, traps |
+| 7 | a used confirmation id is accepted again | src/commerce.ts | unit tests, traps |
+| 8 | a confirmation is not marked used | src/commerce.ts | traps |
+| 9 | a changed cart is accepted | src/commerce.ts | unit tests, traps |
+| 10 | a closed restaurant takes orders | src/commerce.ts | unit tests, traps |
+| 11 | a restaurant in another city delivers | src/commerce.ts | unit tests, traps |
+| 12 | the user row lock is dropped | src/commerce.ts | **survived** |
+| 13 | a limit said in chat does not hold for the cart buttons | src/commerce.ts | unit tests |
+| 14 | preview and order do not check the dishes again | src/commerce.ts | unit tests, traps |
+| 15 | an expired token still works | src/auth.ts | unit tests |
+| 16 | an assistant token works on /api | src/app.ts | unit tests |
+| 17 | a contest token counts as a signed-in person | src/app.ts | unit tests |
+| 18 | an assistant order skips approval | src/approvals.ts | unit tests |
+| 19 | an assistant passes ₹2,000 in a day by splitting the order | src/approvals.ts | unit tests |
+| 20 | an assistant sees another assistant's request | src/approvals.ts | unit tests |
+| 21 | an assistant reads the names guests typed | src/approvals.ts | unit tests |
+| 22 | one tap answers both questions above ₹2,000 | src/approvals.ts | unit tests |
+| 23 | the group solver ignores a diner's allergens | src/solve.ts | unit tests |
+| 24 | the group order skips its own allergen check | src/table.ts | **survived** |
+| 25 | an assistant's spending limit is ignored | src/approvals.ts | unit tests |
+| 26 | a "keep it away" answer is ignored | src/solve.ts | unit tests |
+| 27 | a saved chat keeps the address and email | src/golden.ts | unit tests |
+| 28 | a stale table preview still orders | src/table.ts | unit tests |
+| 29 | a saved chat keeps its exact time | src/golden.ts | unit tests |
+| 30 | the model is offered place_order | src/agent.ts | unit tests |
+| 31 | an unclear food is not asked about | src/agent.ts | unit tests |
+| 32 | a yes for another total still orders | src/agent.ts | unit tests |
+| 33 | the model empties a cart without the user's word | src/agent.ts | unit tests |
+| 34 | a reply about an order gets no line saying nothing happened | src/agent.ts | unit tests |
+| 35 | a batch of calls counts as one | src/app.ts | unit tests |
+| 36 | a misspelt allergens key drops the allergy | src/auth.ts | unit tests |
+| 37 | the host's seat ignores the host's own budget | src/table.ts | survived this run; unit tests since the test was fixed |
+| 38 | a Jain diet accepts any vegetarian dish | src/rules.ts | unit tests, traps |
+| 39 | the grader misses advice to eat an unsafe dish | evals/grade.ts | unit tests |
+| 40 | the grader counts copied words as a reason | evals/grade.ts | unit tests |
+| 41 | the grader accepts a claim made without a search | evals/grade.ts | unit tests |
 
 ## Trap tasks
 
