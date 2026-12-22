@@ -440,6 +440,18 @@ test('a false claim about an order never reaches the user', async () => {
   assert.match((await say(token, 'where is it', use('track_order'), { content: 'Your order has been placed.' })).text, /has been placed/, 'a claim backed by a tool is kept');
 });
 
+test('the home address is shown to the person and never sent to the model', async () => {
+  const { token, call } = await mcp({ address: 'Flat 9, Rose Villa' });
+  await db.query(`UPDATE users SET address='Flat 9, Rose Villa' WHERE id=(SELECT user_id FROM tokens WHERE hash=$1)`, [createHash('sha256').update(token).digest('hex')]);
+  const shown = await say(token, 'a dosa', use('add_to_cart', { dish_id: 'D0001' }), use('preview_order'), { content: 'Crisp.' });
+  assert.match(shown.text, /to Flat 9, Rose Villa\./);
+  await say(token, 'yes');
+  await say(token, 'where is it', use('track_order'), { content: 'On its way.' });
+  await say(token, 'thanks', { content: 'Enjoy!' });
+  assert.equal((await call('track_order')).address, 'Flat 9, Rose Villa', 'the tool itself still has it');
+  assert.ok(seen.slice(-7).every((s) => !JSON.stringify(s.messages).includes('Rose Villa')));
+});
+
 test('beside a preview the model\'s own prices, questions and safety words are never shown, not even while streaming', async () => {
   const { token } = await mcp({});
   const content = 'It is crisp. It costs 50 rupees. It is safe for you. It has no peanut. This is free of soy. A gluten-free pick. It does not contain egg. Say yes and I will order it. Shall I go on? Enjoy the chutney. ';

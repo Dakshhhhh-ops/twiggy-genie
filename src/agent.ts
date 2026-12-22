@@ -63,11 +63,12 @@ export function foodAnswer(text: string, food: Allergen): 'avoid' | 'want' | nul
   if (/\b(?:want|love|like|include|keep|add) (?:it|them|that|this|both)\b|\b(?:it|that|they|them)(?:'s| is| are|'re)? (?:fine|ok|okay)\b|^(?:want|chahiye)[.!]?$/.test(said)) return 'want';
   return null;
 }
+
 /** What this message added to the limits, for the person to see: a limit read wrongly must not stay hidden. Empty when the profile already had it. */
 function noted(account: User, before: Limits, now: Limits) {
   const diet = stricter(account.diet, now.diet), budget = now.budget !== (before.budget ?? account.budget ?? undefined) && now.budget;
   const added = [
-    ...now.allergens.filter((a) => ![...before.allergens, ...account.allergens].includes(a)).map((a) => `no ${a.replace('_', ' ')}`),
+    ...now.allergens.filter((a) => ![...before.allergens, ...account.allergens].includes(a)).map((a) => `no ${a.replaceAll('_', ' ')}`),
     ...(diet !== stricter(account.diet, before.diet) ? [`${diet} dishes only`] : []),
     ...(budget ? [`at most ₹${budget}`] : []),
   ];
@@ -122,7 +123,7 @@ export function sentenceStream(emit: Emit, allowed: (sentence: string) => boolea
   };
 }
 
-/** Group tools are offered only when the message is about a group, so ordinary orders keep a short prompt. */
+/** Group tools are offered only when the message is about a group or the user has an open table, so ordinary orders keep a short prompt. */
 export const aboutGroup = (text: string) => /\b(?:group|friends?|everyone|everybody|table|party|dost|doston|sab(?:ke)?|flatmates?|colleagues?)\b/i.test(text);
 const GROUP_TOOLS = ['start_group_order', 'group_plan', 'preview_group_order'];
 const GROUP_PROMPT = 'Group orders: when several people should each choose, call start_group_order and tell the user to share the link shown below. Never ask for the friends\' diets yourself. For questions about the table call group_plan; when the user wants to order for the table call preview_group_order. Never guess anyone\'s diet, allergy or budget.';
@@ -131,8 +132,8 @@ const GROUP_PROMPT = 'Group orders: when several people should each choose, call
 const seat = (n: number) => `Person ${n + 1}`;
 const seated = (items: any[]) => items.map((i, n) => (i.for ? { ...i, for: seat(n) } : i));
 
-/** Tool results as short lines: free models allow few tokens per minute. */
-function forModel(name: string, data: any): string {
+/** Tool results as short lines: free models allow few tokens per minute. The home address stays here: no answer needs it. */
+function forModel(name: string, { address, ...data }: any): string {
   const dish = (d: any) =>
     `${d.dish_id} ${d.name} ₹${d.price} ${d.veg_type}${d.jain_friendly ? ' jain' : ''} spice${d.spice_level} rated${d.rating} ${d.eta_minutes}min` +
     (d.allergens.length ? ` has:${d.allergens}` : '') + (d.blocked_reason ? ' BLOCKED' : '');
@@ -204,6 +205,11 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm, ideas: ReturnType<
     const user: User = { ...account, limits: { ...limits, diet: stricter(account.diet, limits.diet) } };
     const unclear = unclearFoods(text, [...user.allergens, ...limits.allergens, ...(limits.wanted ?? [])]);
 
+    const table = await shop.tables.hosting(user);
+    // The model writes seat numbers. The person reads the names behind them, taken from the open table or from the latest tool result.
+    let names = table ? (await shop.tables.view(table, { user })).people.map((p) => p.name) : [];
+    const named = (t: string) => t.replace(/\bPerson (\d+)\b/g, (seat, n) => names[n - 1] ?? seat);
+
     // Genie is an ordinary MCP client of the same server that other assistants use.
     const mcp = new Client({ name: 'genie', version: '1.0.0' });
     const [near, far] = InMemoryTransport.createLinkedPair();
@@ -273,11 +279,12 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm, ideas: ReturnType<
     }
 
     async function think() {
+      const group = !!table || aboutGroup(request);
       const cartHasItems = (await shop.cart(user)).items.length > 0;
-      const tools = (await mcp.listTools()).tools.filter((t) => t.name !== 'place_order' && (t.name !== 'cancel_order' || wantsCancel(request, cartHasItems)) && (!GROUP_TOOLS.includes(t.name) || aboutGroup(request)))
+      const tools = (await mcp.listTools()).tools.filter((t) => t.name !== 'place_order' && (t.name !== 'cancel_order' || wantsCancel(request, cartHasItems)) && (!GROUP_TOOLS.includes(t.name) || group))
         .map((t) => ({ type: 'function' as const, function: { name: t.name, description: t.description ?? '', parameters: t.inputSchema } }));
       // Built once per turn: a cart refreshed halfway makes the model think its own additions were already there.
-      const system = [aboutGroup(request) ? `${PROMPT}\n\n${GROUP_PROMPT}` : PROMPT, await context(user, request), ...(request === text ? [] : [`The user has just answered a question from the app about a food. Now do what they asked before it: "${request}"`])].map((content) => ({ role: 'system' as const, content }));
+      const system = [group ? `${PROMPT}\n\n${GROUP_PROMPT}` : PROMPT, await context(user, request), ...(request === text ? [] : [`The user has just answered a question from the app about a food. Now do what they asked before it: "${request}"`])].map((content) => ({ role: 'system' as const, content }));
       let preview: any = null;
       const statuses: string[] = []; // of the real orders that tools returned in this turn
       let changed: any = null; // the cart, when it was changed in this turn and has something in it
@@ -288,13 +295,13 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm, ideas: ReturnType<
         return honest(s) && !(order && (CODE_SAYS_IT.test(plain(s)) || s.includes(order.restaurant_name)));
       };
       for (let step = 0; step < MAX_STEPS; step++) {
-        const reply = await llm([...system, ...chat.messages.map((m) => ('shown' in m ? { role: m.role, content: m.content } : m))], tools, sentenceStream(emit, allowed), { mustUseTool: step === 0 && mustSearch(request) });
+        const reply = await llm([...system, ...chat.messages.map((m) => ('shown' in m ? { role: m.role, content: m.content } : m))], tools, sentenceStream((e) => emit({ ...e, delta: named(e.delta as string) }), allowed), { mustUseTool: step === 0 && mustSearch(request) });
         if (!reply.tool_calls?.length) {
           if (changed && !preview) preview = await previewed(); // A changed cart always ends in a preview.
           if (preview) return say(...askForYes(sentences(reply.content).filter(allowed).join(' '), preview));
           if (!sentences(reply.content).every(honest)) return say('Nothing was ordered or cancelled just now. What would you like to do?');
           const text = reply.content || 'Sorry, I lost my train of thought. Could you say that again?';
-          return say(needsTheTruth(text, statuses) ? `${text}\n\n${NOTHING_DONE}` : text, text);
+          return say(named(needsTheTruth(text, statuses) ? `${text}\n\n${NOTHING_DONE}` : text), text);
         }
         chat.messages.push({ role: 'assistant', content: reply.content, tool_calls: reply.tool_calls });
         let toCancel: any = null; // the order the model wants to cancel
@@ -310,6 +317,8 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm, ideas: ReturnType<
             if (r.ok && name === 'cancel_order') { toCancel = r.data; content = 'The app is asking the user to confirm. Nothing is cancelled yet.'; }
             if (r.ok && name === 'track_order') statuses.push(r.data.status);
             if (r.ok && ['preview_order', 'preview_group_order'].includes(name)) preview = r.data;
+            if (r.ok && r.data.people) names = r.data.people.map((p: any) => p.name);
+            if (r.ok && r.data.items?.some((i: any) => i.for)) names = r.data.items.map((i: any) => i.for);
             if (r.ok && name === 'start_group_order') emit({ type: 'table', code: r.data.code });
             if (r.ok && name === 'add_to_cart') { changed = r.data.items.length ? r.data : null; preview = null; }
           } catch (e) { content = `Bad tool call: ${(e as Error).message}`; }
@@ -335,8 +344,14 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm, ideas: ReturnType<
     /** Fixed wording from real numbers, once for the person and once for the model. The model's own questions and copies of this summary are dropped, so "yes" can only mean this. */
     function askForYes(kept: string, p: any, again = false) {
       waitForYes(p, again);
-      const text = (who: (i: any, n: number) => string) => `${kept ? `${kept}\n\n` : ''}${p.items.map((i: any, n: number) => `${i.for ? `${who(i, n)}: ` : `${i.quantity} x `}${i.name}`).join(', ')} from ${p.restaurant_name}, ₹${p.total}, about ${p.eta_minutes} minutes, to ${p.address}. ${p.allergens.length ? `Contains ${p.allergens.join(', ').replace('_', ' ')}` : 'It has none of the allergens we track'}.${p.will_ask_twice_because.map((r: string) => ` Note: ${r}`).join('')} Reply yes to place this order.`;
-      return [text((i) => i.for), text((_, n) => seat(n))] as const;
+      const intro = kept && `${kept}\n\n`;
+      const dishes = (who: (item: any, n: number) => string) => p.items.map((i: any, n: number) => `${i.for ? `${who(i, n)}: ` : `${i.quantity} x `}${i.name}`).join(', ');
+      const cost = `from ${p.restaurant_name}, ₹${p.total}, about ${p.eta_minutes} minutes`;
+      const contains = p.allergens.length ? `Contains ${p.allergens.join(', ').replaceAll('_', ' ')}.` : 'It has none of the allergens we track.';
+      const notes = p.will_ask_twice_because.map((r: string) => ` Note: ${r}`).join('');
+      const forPerson = `${named(intro)}${dishes((i) => i.for)} ${cost}, to ${p.address}. ${contains}${notes} Reply yes to place this order.`;
+      const forModel = `${intro}${dishes((_, n) => seat(n))} ${cost}. ${contains}${notes} Reply yes to place this order.`; // no names and no address
+      return [forPerson, forModel] as const;
     }
   }
 

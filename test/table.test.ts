@@ -144,6 +144,23 @@ test('Genie opens a table and orders for it only after a yes', async () => {
   assert.ok(!aboutGroup('order 10 paneer biryanis for the office') && !aboutGroup('Biryani for two') && aboutGroup('sab doston ke liye khana'));
 });
 
+test('with an open table the group tools stay, and the person reads names where the model wrote seats', async () => {
+  const token = await host();
+  const { url, keys } = await table(token, [guest('Asha'), guest('$& Ben', { budget: 20 })]);
+  const say = async (message: string, ...replies: Partial<Reply>[]) => {
+    script.splice(0, Infinity, ...replies);
+    return (await call('POST', '/api/chat', { token, body: { message } })).text as string;
+  };
+  const use = (name: string): Partial<Reply> => ({ tool_calls: [{ id: 'x', type: 'function', function: { name, arguments: '{}' } }] });
+  assert.match(await say('who has joined so far?', use('group_plan'), { content: 'Person 2 is in. We wait for Person 3 and Person 9.' }), /Asha is in\. We wait for \$& Ben and Person 9\./);
+  assert.ok(seen.at(-1)!.includes('preview_group_order'), 'the message has no group word in it');
+  assert.match(await say('and now?', { content: 'Still Person 3.' }), /Still \$& Ben\./, 'also without a tool call');
+  assert.ok(read.includes('Person 3') && !/Asha|\$& Ben/.test(read), 'the model still reads seats only');
+
+  await call('PUT', `${url}/me`, { key: keys[1], body: guest('$& Ben') });
+  assert.match(await say('order it now', use('preview_group_order'), { content: 'Person 2 gets the best one.' }), /Asha gets the best one\.\\n\\nHost: /);
+});
+
 const dishes = async () => new Map((await db.query('SELECT * FROM dishes')).rows.map((d) => [d.id, d]));
 
 test('the host is always held to their own profile and chat, even after the table opened', async () => {
