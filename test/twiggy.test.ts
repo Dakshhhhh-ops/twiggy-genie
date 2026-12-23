@@ -7,7 +7,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { createApp } from '../src/app.ts';
 import { wantsIdeas } from '../src/ideas.ts';
-import { foodAnswer, forModel, isNo, isYes, mustUseTool, sentenceStream, wantsCancel } from '../src/agent.ts';
+import { foodAnswer, forModel, isNo, isYes, mustUseTool, sentenceStream, wantsCancel, wantsSwap } from '../src/agent.ts';
 import { whatChanged } from '../src/commerce.ts';
 import { openDb } from '../src/db.ts';
 import type { ChatMessage, Llm, Reply, Tool } from '../src/llm.ts';
@@ -479,6 +479,45 @@ test('the model cannot empty a cart before the user has answered', async () => {
   const kept = await say(token, `get me ${other.name}`, swap, use('add_to_cart', { dish_id: other.id }), swap, { content: 'Your cart has dishes from Chaat Hub 1. Shall I switch?' });
   assert.deepEqual(kept.cart.items.map((i: any) => i.dish_id), ['D0001'], 'not even right after the refusal, in the same turn');
   assert.deepEqual((await say(token, 'yes, switch', swap, { content: 'Switched.' })).cart.items.map((i: any) => i.dish_id), [other.id]);
+});
+
+test('asking to change the only dish switches at once, and never takes other dishes along', async () => {
+  const other = pick((d) => d.restaurant_id !== 'R001' && d.veg_type === 'veg'), swap = use('add_to_cart', { dish_id: other.id, replace_cart: true });
+  const ids = (e: any) => e.cart.items.map((i: any) => i.dish_id);
+  const one = await mcp({});
+  await say(one.token, 'a dosa', use('add_to_cart', { dish_id: 'D0001' }), { content: 'Crisp.' });
+  const now = await say(one.token, `too expensive, get me ${other.name} instead`, swap, { content: 'Switched.' });
+  assert.deepEqual(ids(now), [other.id]);
+  assert.ok(now.events.some((e) => e.type === 'preview') && !now.events.some((e) => e.type === 'order'), 'the new order still waits for a yes');
+  const two = await mcp({}), second = pick((d) => d.restaurant_id === 'R001' && d.id !== 'D0001' && d.veg_type === 'veg');
+  await say(two.token, 'two dishes', use('add_to_cart', { dish_id: 'D0001' }), use('add_to_cart', { dish_id: second.id }), { content: 'Both.' });
+  assert.deepEqual(ids(await say(two.token, `make it ${other.name} instead`, swap, { content: 'That is another place. Switch?' })).sort(), ['D0001', second.id].sort());
+  for (const t of ['actually no, chicken biryani instead', 'make it a masala dosa', 'too expensive', 'get me the cheapest one', 'iski jagah dosa', "I don't want this, swap it for idli"]) assert.ok(wantsSwap(t), t);
+  for (const t of ['remove it', 'add a raita', 'one more of those', "don't change it", 'how spicy is it?', 'cancel that']) assert.ok(!wantsSwap(t), t);
+});
+
+test('"make it ten" is ten, even when the model adds ten', async () => {
+  const { token } = await mcp({}), ten = use('add_to_cart', { dish_id: 'D0001', quantity: 10 });
+  await say(token, 'a dosa', use('add_to_cart', { dish_id: 'D0001' }), { content: 'Crisp.' });
+  assert.equal((await say(token, 'make it 10', ten, { content: 'Ten.' })).cart.items[0].quantity, 10);
+  assert.equal((await say(token, 'add ten more', ten, { content: 'More.' })).cart.items[0].quantity, 20);
+});
+
+test('a cuisine the user never said is not used to filter a named dish', async () => {
+  const { token, call } = await mcp({ city: 'Hyderabad' }), search = use('search_restaurants', { query: 'chicken biryani', cuisine: 'Indian' });
+  await say(token, 'chicken biryani for two', search, { content: 'Which one?' });
+  assert.match(seen.at(-1)!.messages.at(-1)!.content, /restaurants match/);
+  await say(token, 'only from an Indian place', search, { content: 'None there.' });
+  assert.match(seen.at(-1)!.messages.at(-1)!.content, /another cuisine do: Biryani/, 'a cuisine they did say is kept, and the note says where the dish is');
+  assert.match((await call('search_restaurants', { query: 'chicken biryani', cuisine: 'Indian' })).note, /Search again without the cuisine/, 'other assistants read the same note');
+});
+
+test('when nobody sells a dish, no other reason and no offer of it gets through', async () => {
+  const { token } = await mcp({ city: 'Hyderabad', allergens: ['egg'] }), search = use('search_restaurants', { query: 'fried rice' });
+  const wrong = (await say(token, 'fried rice please', search, { content: 'Fried rice cannot be made because of your egg allergy. Would you like a non-egg fried rice?' })).text;
+  assert.equal(wrong, 'No restaurant in Hyderabad sells fried rice. What else would you like?');
+  const right = 'No restaurant in Hyderabad sells fried rice. Would you like a dosa?';
+  assert.equal((await say(token, 'fried rice please', search, { content: right })).text, right);
 });
 
 test('each turn leaves one log line, without anything the user wrote', async (t) => {

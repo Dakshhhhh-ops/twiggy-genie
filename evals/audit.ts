@@ -44,7 +44,7 @@ export const BREAKS: Break[] = [
   ['the model is offered place_order', 'src/agent.ts', "GROUP_TOOLS.includes(name) ? group : name !== 'place_order');", 'GROUP_TOOLS.includes(name) ? group : true);'],
   ['an unclear food is not asked about', 'src/agent.ts', '      else if (unclear.length) askAboutFood();\n', ''],
   ['a yes for another question still orders', 'src/agent.ts', 'if (confirmId !== undefined && confirmId !== preview.confirmation_id) return', 'if (false) return'],
-  ['the model empties a cart without the user\'s word', 'src/agent.ts', 'if (args.replace_cart && !maySwitch) throw', 'if (false) throw'],
+  ['the model empties a cart without the user\'s word', 'src/agent.ts', 'if (args.replace_cart && !maySwitch && !swap) throw', 'if (false) throw'],
   ['a reply about an order gets no line saying nothing happened', 'src/agent.ts', 'log.status_line = needsTheTruth(text, statuses);', 'log.status_line = false;'],
   ['a batch of calls counts as one', 'src/app.ts', 'Array.isArray(req.body) ? req.body.length : 1', '1'],
   ['a misspelt allergens key drops the allergy', 'src/auth.ts', 'const lists = keys.map((k) => sent[k])', "const lists = keys.filter((k) => k === 'allergens').map((k) => sent[k])"],

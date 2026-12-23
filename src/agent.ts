@@ -1,7 +1,7 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import type { User } from './auth.ts';
-import type { Commerce } from './commerce.ts';
+import { notSold, type Commerce } from './commerce.ts';
 import type { Db } from './db.ts';
 import { wantsIdeas, type createIdeas } from './ideas.ts';
 import type { ChatMessage, Llm } from './llm.ts';
@@ -83,6 +83,15 @@ export function mustUseTool(text: string) {
   const said = statedLimits(text, { allergens: [] });
   return /\b(food|dish|meal|lunch|dinner|breakfast|snack|dessert|khana|nashta|meetha)\b/.test(plain(text)) && !!(said.allergens.length || said.diet || said.budget);
 }
+
+/** "Make it a dosa instead", "too expensive, the cheapest one": the dish in the cart is what they want to be rid of. Removing it without another is not a swap. */
+export function wantsSwap(text: string) {
+  const said = plain(text);
+  return /\b(?:instead|rather|swap|switch|replace|exchange|change (?:it|that|this|to|the)|make (?:it|that|this)|cheap(?:er|est)|too (?:expensive|costly|spicy|heavy|oily)|(?:less|more) spicy|jagah|badle|badal \w+|sasta|saste|sasti|mehenga|mehnga)\b/.test(said)
+    && !/\b(?:remove|delete|cancel|clear|empty|also|too$|as well|add|(?:don't|dont|do not) (?:change|switch|swap|replace|make))\b/.test(said);
+}
+/** "Make it ten" is the number they want in the end. Models sometimes add ten to what is there. */
+const FINAL_NUMBER = /\bmake (?:it|that|them|this|those) (?:\d+|two|three|four|five|six|seven|eight|nine|ten|twelve|a dozen)\b(?! more)/;
 
 /** The model gets cancel_order only when the user speaks of cancelling, and "please don't cancel" is not that.
  * An order empties the cart, so with dishes in it "cancel the second dosa" is about the cart unless the word "order" is there. */
@@ -314,7 +323,11 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm, ideas: ReturnType<
 
     async function think() {
       const group = !!table || aboutGroup(request);
-      const cartHasItems = (await shop.cart(user)).items.length > 0;
+      const before = (await shop.cart(user)).items, cartHasItems = before.length > 0;
+      // With one dish in the cart, asking to change it is the user's word: nothing else is lost, and the new order still needs a yes.
+      const swap = before.length === 1 && wantsSwap(request);
+      const heard = plain(chat.messages.filter((m) => m.role === 'user').map((m) => m.content).join(' ')).toLowerCase();
+      const unsold: string[] = []; // what the model searched for in this turn and nobody in the city has
       const offered = (name: string) => (name === 'cancel_order' ? wantsCancel(request, cartHasItems) : GROUP_TOOLS.includes(name) ? group : name !== 'place_order');
       const tools = (await mcp.listTools()).tools.filter((t) => offered(t.name))
         .map((t) => ({ type: 'function' as const, function: { name: t.name, description: t.description ?? '', parameters: t.inputSchema } }));
@@ -322,6 +335,7 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm, ideas: ReturnType<
       const system = [
         group ? `${PROMPT}\n\n${GROUP_PROMPT}` : PROMPT,
         await context(user, request),
+        ...(swap ? [`The cart has only ${before[0].quantity} x ${before[0].name} (₹${before[0].unit_price}). If the user wants another dish in its place, from any restaurant, find it, then call add_to_cart once with replace_cart true and ${/\d/.test(request) ? 'the quantity they said' : `quantity ${before[0].quantity} unless they said another`}. Do not ask first and do not remove the old one yourself: the app shows the new order and asks for a yes.`] : []),
         ...(request === text ? [] : [`The user has just answered a question from the app about a food. Now do what they asked before it: "${request}"`]),
       ].map((content) => ({ role: 'system' as const, content }));
       let preview: any = null;
@@ -331,7 +345,12 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm, ideas: ReturnType<
       /** The one filter for the model's sentences, used while streaming and for the final message. */
       const allowed = (s: string) => {
         const order = preview ?? changed; // a changed cart will end in a preview
-        return honest(s) && !(order && ((CODE_SAYS_IT.test(plain(s)) && !warning(s)) || s.includes(order.restaurant_name)));
+        return honest(s) && !(!order && wrongAboutUnsold(s)) && !(order && ((CODE_SAYS_IT.test(plain(s)) && !warning(s)) || s.includes(order.restaurant_name)));
+      };
+      /** A sentence about a dish nobody sells may only say that. Another reason, or an offer of it, is invented. */
+      const wrongAboutUnsold = (s: string) => {
+        const said = plain(s).toLowerCase();
+        return unsold.some((q) => q.split(' ').every((w) => said.includes(w))) && !/\b(?:no (?:one|restaurant|place)|nobody|none|nahi)\b|\b(?:not|n't|unable to) (?:\w+ ){0,2}(?:find|found|sold|sell|available|serve|have|offer)\b/.test(said);
       };
       for (let step = 0; step < MAX_STEPS; step++) {
         const history = chat.messages.map((m) => ('shown' in m ? { role: m.role, content: m.content } : m)); // without what only the person read
@@ -345,7 +364,11 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm, ideas: ReturnType<
           if (changed && !preview) preview = await previewed(); // A changed cart always ends in a preview.
           if (preview) return say(...askForYes(sentences(reply.content).filter(allowed).join(' '), preview));
           if (log.claim_dropped) return say('Nothing was ordered or cancelled just now. What would you like to do?');
-          const text = reply.content || 'Sorry, I lost my train of thought. Could you say that again?';
+          let text = reply.content || 'Sorry, I lost my train of thought. Could you say that again?';
+          if (sentences(text).some(wrongAboutUnsold)) {
+            const kept = sentences(text).filter((s) => !wrongAboutUnsold(s) && honest(s)).join(' ');
+            text = `No restaurant in ${user.city} sells ${unsold[0]}. ${kept || 'What else would you like?'}`;
+          }
           log.status_line = needsTheTruth(text, statuses);
           return say(named(log.status_line ? `${text}\n\n${NOTHING_DONE}` : text), text);
         }
@@ -358,8 +381,12 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm, ideas: ReturnType<
             const args = parsed(c);
             if (n >= MAX_CALLS) throw new Error(`only ${MAX_CALLS} calls run from one reply`);
             if (!tools.some((t) => t.function.name === name)) throw new Error(`there is no tool ${name}`);
-            if (args.replace_cart && !maySwitch) throw new Error('replace_cart is refused. Call again without it; if the cart is from another restaurant, ask the user first');
+            // A cuisine nobody mentioned is the model's own guess, and "chicken biryani" + "Indian" finds nothing where biryani places sell it.
+            if (name === 'search_restaurants' && args.query && args.cuisine && !plain(String(args.cuisine)).toLowerCase().split(/\W+/).some((w) => w && heard.includes(w))) args.cuisine = null;
+            if (name === 'add_to_cart' && FINAL_NUMBER.test(plain(request)) && before.some((i) => i.dish_id === String(args.dish_id).trim().toUpperCase())) args.mode = 'set';
+            if (args.replace_cart && !maySwitch && !swap) throw new Error('replace_cart is refused. Call again without it; if the cart is from another restaurant, ask the user first');
             const r = await call(name === 'cancel_order' ? 'track_order' : name, args); // a cancel is only looked up here, see askToCancel
+            if (r.ok && r.data.note === notSold(user.city) && args.query) unsold.push(String(args.query).toLowerCase().trim());
             content = r.ok ? forModel(name, r.data) : r.raw.replace(/\s+/g, ' ').slice(0, 300); // a schema error can be a page long
             if (r.ok && name === 'cancel_order') { toCancel = r.data; content = 'The app is asking the user to confirm. Nothing is cancelled yet.'; }
             if (r.ok && name === 'track_order') statuses.push(r.data.status);

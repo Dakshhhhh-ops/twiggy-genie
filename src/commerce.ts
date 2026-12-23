@@ -12,6 +12,8 @@ export interface SearchInput {
   max_eta_minutes?: number | null; min_spice?: number | null; max_spice?: number | null; limit?: number | null; sort?: 'rating' | 'price' | null;
 }
 export const REASK_ABOVE = 2000;
+/** The note of a search for something that nobody in the city has. agent.ts looks for it, to tell the person the same. */
+export const notSold = (city: string) => `No restaurant in ${city} has this at any price.`;
 const CONFIRMATION_MINUTES = 10;
 /** Words people put in a search that are never part of a dish or restaurant name. */
 export const FILLER = new Set(`a an the some any all only just also and or but for with free in at from of on to by near now today tonight
@@ -142,6 +144,7 @@ export async function createCommerce(db: Db) {
     const breaksRules = (d: Dish) => blockedFor(user, d, f.exclude_allergens) || diets.some((diet) => rule(d, diet, []));
     let blocked = 0, filtered = 0, closed = 0, unwanted = 0;
     const blockedAt = new Set<string>(); // restaurants that have it, but not for this user
+    const otherKinds = new Set<string>(); // cuisines that have it, when only the cuisine filter was in the way
     const found = [];
     const budget = user.limits?.budget ?? user.budget;
     // Without a price filter, dishes within the user's budget come first. One above it is still shown, because the user may say yes to it.
@@ -149,7 +152,7 @@ export async function createCommerce(db: Db) {
     const best = (a: { price: number; rating: number }, b: typeof a) => (f.max_price === Infinity && Number(overBudget(a)) - Number(overBudget(b))) || (f.sort === 'price' && a.price - b.price) || b.rating - a.rating;
     for (const r of restaurants.values()) {
       if (missing || unchecked.length || r.city !== user.city || (place && r !== place)) continue;
-      const fits = r.rating >= (f.min_rating ?? 0) && (!isCuisine || serves(r));
+      const fits = r.rating >= (f.min_rating ?? 0), rightKind = !isCuisine || serves(r);
       const travel = travelMinutes(r, user);
       const matches = [];
       for (const d of menus.get(r.id) ?? []) {
@@ -158,6 +161,7 @@ export async function createCommerce(db: Db) {
         if (refused(d) || (said.onlyMeat && d.veg_type !== 'nonveg')) { unwanted++; continue; }
         if (!fits || d.price > f.max_price || d.prep_minutes + travel > (f.max_eta_minutes ?? Infinity) ||
           d.spice_level < (f.min_spice ?? 0) || d.spice_level > (f.max_spice ?? 5)) { filtered++; continue; }
+        if (!rightKind) { filtered++; if (!breaksRules(d)) otherKinds.add(r.cuisine); continue; }
         if (breaksRules(d)) { blocked++; blockedAt.add(r.id); continue; }
         matches.push({ ...dishView(d), eta_minutes: d.prep_minutes + travel, ...(budget !== null && { over_budget: overBudget(d) }) });
       }
@@ -189,6 +193,7 @@ export async function createCommerce(db: Db) {
       const foreign = unknown.filter((w) => /[^a-z0-9_]/.test(w));
       if (foreign.length) return `The words "${foreign.join('", "')}" were not understood. Search again with the dish name in English letters, for example "paneer" or "dosa".`;
       if (unknown.length) return `No dish or restaurant has "${unknown.join('", "').replaceAll('_', ' ')}" in its name. If that describes a mood or a meal, search again without it.`;
+      if (words.length && otherKinds.size) return `No open ${input.cuisine} restaurant in ${user.city} has this, but restaurants of another cuisine do: ${[...otherKinds].join(', ')}. Search again without the cuisine, unless the user asked for it.`;
       const reasons = [
         blocked && `${blocked} matching dishes break the user's diet or allergens`,
         filtered && `${filtered} match by name but not the price, time, spice, rating or cuisine filters`,
@@ -197,7 +202,7 @@ export async function createCommerce(db: Db) {
       ].filter(Boolean);
       if (reasons.length) return `${reasons.join('; ')}.`;
       if (!dishes.values().some((d) => words.every((w) => has(searchText(d), w)))) return `No dish has "${words.join('" and "')}" together in its name. Search for one of them at a time.`;
-      return `No restaurant in ${user.city} has this at any price.`;
+      return notSold(user.city);
     }
   }
 
