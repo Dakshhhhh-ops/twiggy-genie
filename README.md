@@ -122,15 +122,17 @@ Copy `.env.example` to `.env`. Genie's chat needs `GROQ_API_KEY`. The API and th
 
 ## AI usage log
 
-Claude Code, Anthropic's coding agent, wrote almost all of the code in this repo and these documents. Daksh directed the work. Extra Claude agents were used as builders, reviewers and attackers.
+Claude Code, Anthropic's coding agent, wrote almost all of the code in this repo and these documents. I (Daksh) directed the work, read the test and eval results, and asked for the failures to be fixed. Extra Claude agents were used as builders, reviewers and attackers.
 
-**What Daksh directed**
+**What I decided, and why**
 
-- Free tools only: Vercel's free plan, Neon's free Postgres and free Groq models.
-- Asked for evals on the first day, for the full results, and for the failures to be fixed.
-- Said the first version was too basic, and picked the group table and approval for outside assistants to be built first.
-- Proposed saving real chats as test cases. Claude Code raised the privacy problem, and Daksh chose the version that saves a chat only after a tap.
-- Asked for two harsh reviews by Claude agents in different roles, five and then eight, and for what they found to be fixed.
+- **Free tools only:** Vercel's free plan, Neon's free Postgres and free Groq models.
+- **Evals from the first day.** I asked to see the full results, not only the good ones.
+- **Order with friends and approval for outside assistants first.** The first version was too basic. I picked these two because both put pressure on the main rule, that the model suggests and code decides:
+  - The group table makes code solve a problem with many limits at once: one open restaurant, and a safe dish for each person, across everyone's diets, allergies and budgets. Guest names are kept away from the model, so a name cannot carry an instruction to it.
+  - Approval keeps a person in charge. An outside assistant gets `NEEDS_APPROVAL`, a spending limit for each day and a list of allowed restaurants. It cannot place an order until the person confirms it on the web page.
+- **Saving real chats as test cases.** This was my idea. Claude Code pushed back, because saving chats automatically is a privacy problem. We changed the plan: a chat is saved only when the person taps "Wrong answer? Save this chat for our tests", and the app then tries to remove contact details.
+- **Two harsh reviews** by Claude agents in different roles, first five and then eight. I had what they found fixed.
 
 **Where the AI was wrong**
 
