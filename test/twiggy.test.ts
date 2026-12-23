@@ -492,8 +492,13 @@ test('asking to change the only dish switches at once, and never takes other dis
   const two = await mcp({}), second = pick((d) => d.restaurant_id === 'R001' && d.id !== 'D0001' && d.veg_type === 'veg');
   await say(two.token, 'two dishes', use('add_to_cart', { dish_id: 'D0001' }), use('add_to_cart', { dish_id: second.id }), { content: 'Both.' });
   assert.deepEqual(ids(await say(two.token, `make it ${other.name} instead`, swap, { content: 'That is another place. Switch?' })).sort(), ['D0001', second.id].sort());
-  for (const t of ['actually no, chicken biryani instead', 'make it a masala dosa', 'too expensive', 'get me the cheapest one', 'iski jagah dosa', "I don't want this, swap it for idli"]) assert.ok(wantsSwap(t), t);
+  for (const t of ['actually no, chicken biryani instead', 'make it a masala dosa', 'too expensive', 'get me the cheapest one', 'iski jagah dosa', 'too costly, cancel the thali and get me a biryani', 'dal hatao, paneer kar do', "I don't want this, swap it for idli"]) assert.ok(wantsSwap(t), t);
   for (const t of ['remove it', 'add a raita', 'one more of those', "don't change it", 'how spicy is it?', 'cancel that']) assert.ok(!wantsSwap(t), t);
+});
+
+test('with an empty cart there is nothing to replace, so replace_cart is not refused', async () => {
+  const { token } = await mcp({});
+  assert.equal((await say(token, 'a dosa', use('add_to_cart', { dish_id: 'D0001', replace_cart: true }), { content: 'Crisp.' })).cart.items.length, 1);
 });
 
 test('"make it ten" is ten, even when the model adds ten', async () => {
