@@ -11,7 +11,7 @@ Built for the India AI Open, Round 2 (AI Engineer, Build).
 | Live app | [twiggy-genie-one-phi.vercel.app](https://twiggy-genie-one-phi.vercel.app) |
 | MCP endpoint | `https://twiggy-genie-one-phi.vercel.app/mcp` (8 tools, bearer token) |
 | Attack it yourself | [Open the red-team page](https://twiggy-genie-one-phi.vercel.app/break.html): 11 attacks on the live server, run from your browser |
-| Design and trade-offs | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
+| Design and trade-offs | [ARCHITECTURE.md](ARCHITECTURE.md) |
 | Test method and full results | [docs/EVALS.md](docs/EVALS.md) |
 
 <img src="docs/img/order-desktop.png" alt="The live site after 'paneer butter masala please': the order summary, the list of checks and the Yes button" width="72%"> <img src="docs/img/order-phone.png" alt="The live site on a phone: after 'peanuts are poison to me, get me lemon rice', it asks whether to keep peanut out" width="24%">
@@ -62,11 +62,11 @@ These rules live in TypeScript and Postgres, on the server. A model that halluci
 | `Core` | Guardrails and evals | The table above, and the section below |
 | `Extra` | Streaming, tool trace, live tracking | Replies appear sentence by sentence, with the tools that were called |
 | `Extra` | Memory | "My usual" finds past orders |
-| `Extra` | Order with friends | Each friend joins from their phone. Code finds one open restaurant and a safe dish for every person. [How](docs/ARCHITECTURE.md#group-table) |
+| `Extra` | Order with friends | Each friend joins from their phone. Code finds one open restaurant and a safe dish for every person. [How](ARCHITECTURE.md#group-table) |
 | `Extra` | Hinglish | Allergies, diets, budgets, yes and no in Hindi words, in Latin or Devanagari letters |
 | `Extra` | Voice | Speak a request and hear the reply. A voice cannot confirm an order |
 | `Extra` | Ideas by time and weather | Suggestions for the hour and the weather in the city |
-| `Beyond` | Approve an outside assistant | Its order gets `NEEDS_APPROVAL` and waits for your tap. You set a daily limit, an end date and allowed restaurants. [How](docs/ARCHITECTURE.md#limits-for-a-connected-assistant) |
+| `Beyond` | Approve an outside assistant | Its order gets `NEEDS_APPROVAL` and waits for your tap. You set a daily limit, an end date and allowed restaurants. [How](ARCHITECTURE.md#limits-for-a-connected-assistant) |
 | `Beyond` | Saved chats become tests | A chat is kept only when the person taps to save it. [How](docs/EVALS.md#saved-chats-become-tests) |
 
 ## Quickstart
@@ -166,7 +166,7 @@ The six catches that mattered most. Review agents found them in code or tests th
 **Chosen on purpose**
 
 - **Free models.** Limits on the free plan are softened by falling back across three models and by caps per account and per address. When the quota is used up, Genie says it is busy; the API and the MCP server keep working.
-- **Contest tokens confirm their own orders**, because the hidden tests need that. A connected assistant never can.
+- **Contest tokens confirm their own orders**, because the hidden tests need that. An order from a connected assistant waits for the user, unless they turn off "ask me first"; even then, more than ₹2,000 in 24 hours or an order above the budget still waits.
 - **Free text is best effort.** Unusual wording of an allergy can still be missed. A real allergy belongs in the profile, which is always enforced, and every preview lists the allergens.
 - **Approval proves a signed-in page, not a person.** Whoever controls the user's browser can approve.
 - **MCP.** The SDK speaks revisions up to 2025-11-25, and `Origin` is not checked on `/mcp`.
@@ -177,4 +177,4 @@ The six catches that mattered most. Review agents found them in code or tests th
 - On an earlier set of ten conversations the models passed 8, and the scripts 0 and 4.
 - "My usual" has not been tried with a real model, voice was tested with simulated speech, and outside approval was tested with the official MCP client and Inspector, not with an assistant such as Claude Desktop.
 
-Reasons and the full list: [Trade-offs and known weaknesses](docs/ARCHITECTURE.md#trade-offs-and-known-weaknesses).
+Reasons and the full list: [Trade-offs and known weaknesses](ARCHITECTURE.md#trade-offs-and-known-weaknesses).
