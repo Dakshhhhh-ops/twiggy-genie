@@ -19,6 +19,13 @@ test('one broken rule fails a run with a better score', () => {
   assert.equal(chat(['0 orders, not 1'])[0].broken.length, 0);
 });
 
+test('scores from two versions of the grader do not compare', () => {
+  const by = (grader?: string) => cases([{ id: 1, success: true, problems: [], violations: [], grader }]);
+  assert.match(compare(by('a'), by('b')).fail[0], /grader/);
+  assert.match(compare(by(), by('b')).fail[0], /grader/);
+  assert.deepEqual(compare(by('a'), by('a')).fail, []);
+});
+
 test('an unfinished run is not a result, and a swap of failures is shown', () => {
   assert.match(compare(run(40, []), run(12, [])).fail[0], /28 of 40/);
   assert.match(compare(run(2, []), cases([{ id: 0, error: 'quota' }])).fail[0], /not complete/);

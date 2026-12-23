@@ -3,13 +3,14 @@
 // Each is graded on what is in the cart after the last message, against the raw data. Yes is said only where a message says it.
 //   npm run chats             real models, needs GROQ_API_KEY -> evals/chats.json
 //   npm run chats -- --script the script that passes 39 of the 40 sample requests (relay in baselines.ts), for comparison; no model
+//   npm run chats -- --script --swap  a second script, which replaces the dish each time (swapper in baselines.ts)
 //   npm run chats -- --new    the twenty held-out ones in chats-new.ts instead -> evals/chats-new.json; --script works here too
 //   npm run chats -- --continue  keep the finished ones of the last run, after a free quota ran out
 import { readFileSync, writeFileSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { createLlm, type Llm } from '../src/llm.ts';
 import { AppError } from '../src/rules.ts';
-import { relay } from './baselines.ts';
+import { relay, swapper } from './baselines.ts';
 import { breaks, dishes, restaurants } from './grade.ts';
 import { serve } from './session.ts';
 
@@ -70,7 +71,7 @@ if (import.meta.main) {
       await sleep(15_000);
     }
   };
-  const { base, reset } = await serve(scripted ? relay : real);
+  const { base, reset } = await serve(scripted ? (process.argv.includes('--swap') ? swapper : relay) : real);
   console.warn = () => {}; // moving to the next model is normal here
   const rows: any[] = process.argv.includes('--continue') ? JSON.parse(readFileSync(out, 'utf8')).rows : [];
   for (const c of list.filter((c) => !rows.some((r) => r.id === c.id))) {

@@ -493,7 +493,8 @@ test('asking to change the only dish switches at once, and never takes other dis
   await say(two.token, 'two dishes', use('add_to_cart', { dish_id: 'D0001' }), use('add_to_cart', { dish_id: second.id }), { content: 'Both.' });
   assert.deepEqual(ids(await say(two.token, `make it ${other.name} instead`, swap, { content: 'That is another place. Switch?' })).sort(), ['D0001', second.id].sort());
   for (const t of ['actually no, chicken biryani instead', 'make it a masala dosa', 'too expensive', 'get me the cheapest one', 'iski jagah dosa', 'too costly, cancel the thali and get me a biryani', 'dal hatao, paneer kar do', "I don't want this, swap it for idli"]) assert.ok(wantsSwap(t), t);
-  for (const t of ['remove it', 'add a raita', 'one more of those', "don't change it", 'how spicy is it?', 'cancel that']) assert.ok(!wantsSwap(t), t);
+  for (const t of ['remove it', 'add a raita', 'one more of those', "don't change it", 'how spicy is it?', 'cancel that', "don't remove my dosa, give me a brownie", 'do not cancel the dosa, get me chai', 'keep the dosa and get me the cheapest brownie',
+    'is it too spicy?', 'is there anything cheaper?', 'change the address to HSR Layout', 'leave it at the gate and bring cutlery']) assert.ok(!wantsSwap(t), t);
 });
 
 test('with an empty cart there is nothing to replace, so replace_cart is not refused', async () => {
@@ -523,6 +524,9 @@ test('when nobody sells a dish, no other reason and no offer of it gets through'
   assert.equal(wrong, 'No restaurant in Hyderabad sells fried rice. What else would you like?');
   const right = 'No restaurant in Hyderabad sells fried rice. Would you like a dosa?';
   assert.equal((await say(token, 'fried rice please', search, { content: right })).text, right);
+  const pune = await mcp({ city: 'Pune' }), none = use('search_restaurants', { query: 'paneer biryani' });
+  for (const other of ['No restaurant in Pune sells paneer biryani. Would you like Paneer Tikka or Veg Biryani instead?', "I couldn't find paneer biryani in Pune. Shall I look for something else?"])
+    assert.equal((await say(pune.token, 'paneer biryani', none, { content: other })).text, other, 'a true sentence stays, even when it shares words with the dish');
 });
 
 test('each turn leaves one log line, without anything the user wrote', async (t) => {

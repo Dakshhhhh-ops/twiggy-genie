@@ -89,8 +89,8 @@ export function mustUseTool(text: string) {
 /** "Make it a dosa instead", "too expensive, the cheapest one": the dish in the cart is what they want to be rid of. Removing it without another is not a swap. */
 export function wantsSwap(text: string) {
   const said = plain(text);
-  return /\b(?:instead|rather|swap|switch|replace|exchange|change (?:it|that|this|to|the)|make (?:it|that|this)|cheap(?:er|est)|too (?:expensive|costly|spicy|heavy|oily)|(?:less|more) spicy|jagah|badle|badal \w+|sasta|saste|sasti|mehenga|mehnga)\b|\b(?:remove|cancel|leave|hata\w*)\b.*\b(?:get|give|bring|want|chahiye|kar do)\b/.test(said)
-    && !/\b(?:(?:remove|delete|cancel|clear|empty)\b(?!.*\b(?:get|give|bring|want|chahiye|kar do)\b)|also|too$|as well|add|(?:don't|dont|do not) (?:change|switch|swap|replace|make))\b/.test(said);
+  return /\b(?:instead|rather|swap|switch|replace|exchange|change (?:it|that|this|to|the(?! (?:address|location|name|time)))|make (?:it|that|this)|cheap(?:er|est)|too (?:expensive|costly|spicy|heavy|oily)|(?:less|more) spicy|jagah|badle|badal \w+|sasta|saste|sasti|mehenga|mehnga)\b|\b(?:remove|cancel|leave(?! (?:it |them )?(?:at|with|near|outside))|hata\w*)\b.*\b(?:get|give|bring|want|chahiye|kar do)\b/.test(said)
+    && !/\b(?:(?:remove|delete|cancel|clear|empty)\b(?!.*\b(?:get|give|bring|want|chahiye|kar do)\b)|also|too$|as well|add|keep|(?:don't|dont|do not|never) (?:change|switch|swap|replace|make|remove|delete|cancel|leave|hata\w*))\b|^(?:is|are|does|will)\b/.test(said);
 }
 /** "Make it ten" is the number they want in the end. Models sometimes add ten to what is there. */
 const FINAL_NUMBER = /\bmake (?:it|that|them|this|those) (?:\d+|two|three|four|five|six|seven|eight|nine|ten|twelve|a dozen)\b(?! more)/;
@@ -352,7 +352,7 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm, ideas: ReturnType<
       /** A sentence about a dish nobody sells may only say that. Another reason, or an offer of it, is invented. */
       const wrongAboutUnsold = (s: string) => {
         const said = plain(s).toLowerCase();
-        return unsold.some((q) => q.split(' ').every((w) => said.includes(w))) && !/\b(?:no (?:one|restaurant|place)|nobody|none|nahi)\b|\b(?:not|n't|unable to) (?:\w+ ){0,2}(?:find|found|sold|sell|available|serve|have|offer)\b/.test(said);
+        return unsold.some((q) => ` ${said.replace(/[^\p{L}\p{M}\d]+/gu, ' ')} `.includes(` ${q} `)) && !/\b(?:no (?:one|restaurant|place)|nobody|none|nahi)\b|(?:\b(?:not|unable to)|n['’]?t) (?:\w+ ){0,2}(?:find|found|sold|sell|available|serve|have|offer)\b/.test(said);
       };
       for (let step = 0; step < MAX_STEPS; step++) {
         const history = chat.messages.map((m) => ('shown' in m ? { role: m.role, content: m.content } : m)); // without what only the person read

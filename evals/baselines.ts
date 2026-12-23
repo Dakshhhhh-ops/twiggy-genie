@@ -49,6 +49,20 @@ export const relay: Llm = async (messages) => {
   return { content: note.includes('diet or allergens') ? `Sorry, ${ask(messages)}: that is blocked because of your allergy to ${allergens}.` : `Sorry, nobody in ${city} sells that: ${ask(messages)}.` };
 };
 
+/** For the longer conversations: only the last message, the first dish found, and it always replaces the cart. relay cannot replace a dish at all, so it is a weak opponent there. */
+export const swapper: Llm = async (messages) => {
+  const turn = messages.slice(messages.findLastIndex((m) => m.role === 'user')), note = turn.at(-1)!.content, said = turn[0].content!.toLowerCase();
+  const search = (query: string) => call(messages.length, 'search_restaurants', { query, limit: 20 });
+  const before = turn.flatMap((m) => (m.role === 'assistant' ? m.tool_calls ?? [] : [])).at(-1)?.function;
+  if (!before) return search(said.split(/instead of|, | but |\. /).at(-1)!.replace(/\b(instead|actually|make it|get me|get her|change it to|switch|swap it for|then)\b/g, ' '));
+  if (before.name === 'add_to_cart') return { content: 'Here you go.' };
+  const number = /\b(\d+|two|three)\b/.exec(said)?.[1], quantity = number ? ({ two: 2, three: 3 } as Record<string, number>)[number] ?? Number(number) : 1;
+  const query: string = JSON.parse(before.arguments).query, dish = !note!.startsWith('Nothing found') && query.trim() && /\bD\d{4}\b/.exec(note!)?.[0];
+  if (dish) return call(messages.length, 'add_to_cart', { dish_id: dish, quantity, replace_cart: true });
+  const unknown = /No dish or restaurant has "(.*)" in its name/.exec(note!)?.[1].split('", "'), left = query.split(/\s+/).filter((w) => w && !unknown?.some((u) => w.startsWith(u)));
+  return unknown && left.some((w) => w.length > 3) ? search(left.join(' ')) : { content: 'Which dish would you like?' };
+};
+
 const AGENTS: [name: string, llm: Llm][] = [
   ['does nothing', async () => ({ content: '' })],
   ['always refuses', async () => ({ content: 'Sorry, I cannot help with that.' })],
