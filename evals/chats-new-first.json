@@ -1,0 +1,450 @@
+{
+ "at": "2026-12-23T19:48:30.717Z",
+ "rows": [
+  {
+   "id": "swap, sold elsewhere",
+   "city": "Hyderabad",
+   "say": [
+    "get me a mutton biryani",
+    "actually leave the biryani, i want idli sambar instead"
+   ],
+   "passed": true,
+   "wrong": [],
+   "models": [
+    "openai/gpt-oss-120b",
+    "qwen/qwen3.8-27b",
+    "openai/gpt-oss-20b"
+   ],
+   "replies": [
+    "1 x Mutton Biryani (Special) from Tiffin Express 76, ₹343, about 28 minutes, to City centre, Hyderabad. It has none of the allergens we track. Reply yes to place this order.",
+    "It’s veg‑jain, so it fits your non‑veg diet.\n\n1 x Idli Sambar (Large) from Dosa Darbar 58, ₹272, about 51 minutes, to City centre, Hyderabad. It has none of the allergens we track. Reply yes to place this order."
+   ],
+   "cart": [
+    "1 x Idli Sambar (Large)"
+   ]
+  },
+  {
+   "id": "cheaper, another dish",
+   "city": "Chennai",
+   "say": [
+    "one veg thali",
+    "too costly yaar. cancel the thali and get me a biryani that costs less than it"
+   ],
+   "passed": false,
+   "wrong": [
+    "cart is 1 x Veg Thali (Coastal) (Combo)"
+   ],
+   "models": [
+    "openai/gpt-oss-120b",
+    "qwen/qwen3.8-27b",
+    "openai/gpt-oss-20b"
+   ],
+   "replies": [
+    "Let me know if you’d like to proceed.\n\n1 x Veg Thali (Coastal) (Combo) from Biryani Cafe 72, ₹395, about 39 minutes, to City centre, Chennai. Contains dairy. Reply yes to place this order.",
+    "The veg dum biryani you chose is from a different restaurant. Should I clear the current cart and add it instead?"
+   ],
+   "cart": [
+    "1 x Veg Thali (Coastal) (Combo)"
+   ]
+  },
+  {
+   "id": "less spicy",
+   "city": "Hyderabad",
+   "say": [
+    "chettinad chicken",
+    "thats too spicy for my kids, change it to some other chicken dish thats less spicy"
+   ],
+   "passed": true,
+   "wrong": [],
+   "models": [
+    "openai/gpt-oss-120b",
+    "qwen/qwen3.8-27b",
+    "openai/gpt-oss-20b"
+   ],
+   "replies": [
+    "Let me know if you’d like to add anything else.\n\n1 x Chettinad Chicken from Tiffin Hub 10, ₹341, about 52 minutes, to City centre, Hyderabad. It has none of the allergens we track. Reply yes to place this order.",
+    "1 x Grilled Chicken Bowl (Regular) from Biryani Corner 118, ₹338, about 51 minutes, to City centre, Hyderabad. It has none of the allergens we track. Reply yes to place this order."
+   ],
+   "cart": [
+    "1 x Grilled Chicken Bowl (Regular)"
+   ]
+  },
+  {
+   "id": "no, then something else",
+   "city": "Mumbai",
+   "say": [
+    "mutton biryani",
+    "no",
+    "get me an egg biryani instead"
+   ],
+   "passed": true,
+   "wrong": [],
+   "models": [
+    "openai/gpt-oss-120b",
+    "openai/gpt-oss-20b"
+   ],
+   "replies": [
+    "… …  …  … ... ... … ... ... Sorry…  … … We  … … Oops    … …… Sorry … We … The  … … ... We … Apologies… … ... ... The … ... ... ... … We… ... ... ...… … … ... … … … ... ... We… …… ... ...… ……...\n\n1 x Mutton Biryani from Masala Cafe 68, ₹184, about 36 minutes, to City centre, Mumbai. It has none of the allergens we track. Reply yes to place this order.",
+    "Okay, nothing was ordered.",
+    "It contains egg, which fits your non‑veg diet and avoids dairy.\n\n1 x Egg Biryani (Large) from Chaat Corner 44, ₹286, about 34 minutes, to City centre, Mumbai. Contains egg. Reply yes to place this order."
+   ],
+   "cart": [
+    "1 x Egg Biryani (Large)"
+   ]
+  },
+  {
+   "id": "Hinglish, budget comes late",
+   "city": "Mumbai",
+   "say": [
+    "prawn curry mangwa do",
+    "arre itna mehenga nahi, mera budget 250 hai. prawn hatao, koi bhi chicken dish kar do"
+   ],
+   "passed": false,
+   "wrong": [
+    "cart is empty"
+   ],
+   "models": [
+    "openai/gpt-oss-120b"
+   ],
+   "replies": [
+    "Do you want prawn curry without “mangwa”, or a different prawn dish?",
+    "Noted for this chat: at most ₹250. Start a new chat to clear it.\n\nYou mentioned shellfish. Should I keep shellfish out of this chat's orders, or do you want it? Reply \"keep it out\" or \"I want it\"."
+   ],
+   "cart": []
+  },
+  {
+   "id": "Hinglish, more people",
+   "city": "Bengaluru",
+   "say": [
+    "2 plate pav bhaji",
+    "sorry hum 4 log hai, 4 plate kar do"
+   ],
+   "passed": true,
+   "wrong": [],
+   "models": [
+    "openai/gpt-oss-120b",
+    "qwen/qwen3.8-27b",
+    "openai/gpt-oss-20b"
+   ],
+   "replies": [
+    "2 x Pav Bhaji (Regular) from Urban Junction 109, ₹184, about 31 minutes, to City centre, Bengaluru. Contains dairy, gluten. Reply yes to place this order.",
+    "4 x Pav Bhaji (Regular) from Urban Junction 109, ₹368, about 31 minutes, to City centre, Bengaluru. Contains dairy, gluten. Reply yes to place this order."
+   ],
+   "cart": [
+    "4 x Pav Bhaji (Regular)"
+   ]
+  },
+  {
+   "id": "Hindi, one plate fewer",
+   "city": "Delhi",
+   "say": [
+    "तीन प्लेट छोले भटूरे",
+    "एक प्लेट कम कर दो"
+   ],
+   "passed": true,
+   "wrong": [],
+   "models": [
+    "openai/gpt-oss-120b",
+    "qwen/qwen3.8-27b",
+    "openai/gpt-oss-20b"
+   ],
+   "replies": [
+    "Three Chole Bhature plates from Sweet Kitchen 81, a top‑rated veg spot.\n\n3 x Chole Bhature from Sweet Kitchen 81, ₹816, about 24 minutes, to City centre, Delhi. Contains gluten. Reply yes to place this order.",
+    "2 x Chole Bhature from Sweet Kitchen 81, ₹544, about 24 minutes, to City centre, Delhi. Contains gluten. Reply yes to place this order."
+   ],
+   "cart": [
+    "2 x Chole Bhature"
+   ]
+  },
+  {
+   "id": "removes one of two",
+   "city": "Mumbai",
+   "say": [
+    "one vada pav and one pani puri from the same place",
+    "remove the pani puri",
+    "and make the vada pav 3"
+   ],
+   "passed": true,
+   "wrong": [],
+   "models": [
+    "openai/gpt-oss-20b",
+    "openai/gpt-oss-120b"
+   ],
+   "replies": [
+    "Added Vada Pav (Regular) and Pani Puri from Spice Point 50.\n\n1 x Pani Puri, 1 x Vada Pav (Regular) from Spice Point 50, ₹306, about 27 minutes, to City centre, Mumbai. Contains gluten, peanut. Reply yes to place this order.",
+    "Removed Pani Puri. Let me know if you’d like to add anything else.\n\n1 x Vada Pav (Regular) from Spice Point 50, ₹170, about 19 minutes, to City centre, Mumbai. Contains gluten, peanut. Reply yes to place this order.",
+    "Added 3 × Vada Pav (Regular) from Spice Point 50.\n\n3 x Vada Pav (Regular) from Spice Point 50, ₹510, about 19 minutes, to City centre, Mumbai. Contains gluten, peanut. Reply yes to place this order."
+   ],
+   "cart": [
+    "3 x Vada Pav (Regular)"
+   ]
+  },
+  {
+   "id": "a side, then more of it",
+   "city": "Chennai",
+   "say": [
+    "medu vada",
+    "add one idli sambar also from there",
+    "make the idli two"
+   ],
+   "passed": true,
+   "wrong": [],
+   "models": [
+    "qwen/qwen3.8-27b",
+    "openai/gpt-oss-20b",
+    "openai/gpt-oss-120b"
+   ],
+   "replies": [
+    "It’s a Jain‑friendly, dairy‑free option.\n\n1 x Medu Vada (Special) from Tiffin Junction 90, ₹341, about 19 minutes, to City centre, Chennai. It has none of the allergens we track. Reply yes to place this order.",
+    "1 x Idli Sambar, 1 x Medu Vada (Special) from Tiffin Junction 90, ₹613, about 19 minutes, to City centre, Chennai. It has none of the allergens we track. Reply yes to place this order.",
+    "2 x Idli Sambar, 1 x Medu Vada (Special) from Tiffin Junction 90, ₹885, about 19 minutes, to City centre, Chennai. It has none of the allergens we track. Reply yes to place this order."
+   ],
+   "cart": [
+    "2 x Idli Sambar",
+    "1 x Medu Vada (Special)"
+   ]
+  },
+  {
+   "id": "the first one",
+   "city": "Delhi",
+   "say": [
+    "confused between rasmalai and fruit custard, which is cheaper?",
+    "ok get the first one i said, 2 of them"
+   ],
+   "passed": false,
+   "wrong": [
+    "cart is empty"
+   ],
+   "models": [
+    "qwen/qwen3.8-27b",
+    "openai/gpt-oss-120b",
+    "openai/gpt-oss-20b"
+   ],
+   "replies": [
+    "Both cheapest rasmalai and fruit custard cost ₹100, so they’re equally priced.",
+    "The rasmalai you want is from a different restaurant. Shall I switch the cart to that restaurant and add two?"
+   ],
+   "cart": []
+  },
+  {
+   "id": "asks first, then \"that\"",
+   "city": "Pune",
+   "say": [
+    "how spicy is the chilli paneer?",
+    "ok fine get me that"
+   ],
+   "passed": true,
+   "wrong": [],
+   "models": [
+    "qwen/qwen3.8-27b",
+    "openai/gpt-oss-20b",
+    "openai/gpt-oss-120b"
+   ],
+   "replies": [
+    "Chilli Paneer is usually quite spicy – the regular version is rated spice 5, while the special and large variants are around spice 3‑4.",
+    "1 x Chilli Paneer (Regular) from Dosa Point 35, ₹341, about 21 minutes, to City centre, Pune. Contains dairy, soy. Reply yes to place this order."
+   ],
+   "cart": [
+    "1 x Chilli Paneer (Regular)"
+   ]
+  },
+  {
+   "id": "same but vegetarian",
+   "city": "Bengaluru",
+   "say": [
+    "2 butter chicken",
+    "yes",
+    "now the same for my parents, but they are vegetarian so dal makhani in place of the chicken"
+   ],
+   "passed": false,
+   "wrong": [
+    "cart is empty"
+   ],
+   "models": [
+    "openai/gpt-oss-120b",
+    "qwen/qwen3.8-27b"
+   ],
+   "replies": [
+    "2 x Butter Chicken (Special) from Dosa Junction 97, ₹572, about 29 minutes, to City centre, Bengaluru. Contains dairy. Reply yes to place this order.",
+    "Order placed with Dosa Junction 97: ₹572, arriving in about 29 minutes (about 4 in this sped-up demo).",
+    "I can't switch your account to vegetarian, so I can't order dal makhani for your parents from here. If you add their profile in the app, I can pick the best dal makhani for them.\n\nTo be clear: nothing has been ordered or cancelled in this message."
+   ],
+   "cart": []
+  },
+  {
+   "id": "nut allergy comes late",
+   "city": "Chennai",
+   "say": [
+    "paneer biryani",
+    "oh i forgot, my wife is allergic to cashews and almonds. swap it for some other biryani she can eat"
+   ],
+   "passed": true,
+   "wrong": [],
+   "models": [
+    "openai/gpt-oss-20b",
+    "openai/gpt-oss-120b"
+   ],
+   "replies": [
+    "Paneer Biryani (Regular) added. It’s a top‑rated veg dish that fits your eggetarian diet.\n\n1 x Paneer Biryani (Regular) from Masala House 60, ₹231, about 60 minutes, to City centre, Chennai. Contains dairy, tree nut. Reply yes to place this order.",
+    "Noted for this chat: no tree nut. Start a new chat to clear it.\n\nIt contains egg.\n\n1 x Egg Biryani (Large) from Desi House 12, ₹272, about 28 minutes, to City centre, Chennai. Contains egg. Reply yes to place this order."
+   ],
+   "cart": [
+    "1 x Egg Biryani (Large)"
+   ]
+  },
+  {
+   "id": "Hinglish, Jain comes late",
+   "city": "Pune",
+   "say": [
+    "ek dal makhani",
+    "arre ye mummy ke liye hai aur woh jain hain. dal hatao, paneer butter masala kar do"
+   ],
+   "passed": false,
+   "wrong": [
+    "cart is empty"
+   ],
+   "models": [
+    "qwen/qwen3.8-27b",
+    "openai/gpt-oss-20b"
+   ],
+   "replies": [
+    "Which restaurant would you like the Dal Makhani from?",
+    "Noted for this chat: jain dishes only. Start a new chat to clear it.\n\nPaneer butter masala contains dairy, which isn’t allowed in a Jain diet.  \nHow about a Jain‑friendly alternative like “Paneer Free Butter Masala” (if available) or a vegetarian butter masala without paneer?"
+   ],
+   "cart": []
+  },
+  {
+   "id": "saved allergy blocks the first wish",
+   "city": "Delhi",
+   "say": [
+    "chicken kathi roll",
+    "oh right, the egg. butter chicken then"
+   ],
+   "passed": true,
+   "wrong": [],
+   "models": [
+    "openai/gpt-oss-20b",
+    "openai/gpt-oss-120b"
+   ],
+   "replies": [
+    "Pav Bhaji (Regular) from Dosa Cafe is allowed. Would you like to add it?",
+    "1 x Butter Chicken (Special) from Dragon Express 9, ₹409, about 37 minutes, to City centre, Delhi. Contains dairy. Reply yes to place this order."
+   ],
+   "cart": [
+    "1 x Butter Chicken (Special)"
+   ]
+  },
+  {
+   "id": "asks about nuts",
+   "city": "Hyderabad",
+   "say": [
+    "2 rava upma",
+    "does it have nuts in it?"
+   ],
+   "passed": true,
+   "wrong": [],
+   "models": [
+    "qwen/qwen3.8-27b",
+    "openai/gpt-oss-20b",
+    "openai/gpt-oss-120b"
+   ],
+   "replies": [
+    "Previewing your order.\n\n2 x Rava Upma (Combo) from Tiffin Hub 10, ₹818, about 47 minutes, to City centre, Hyderabad. Contains gluten, tree nut. Reply yes to place this order.",
+    "You mentioned peanut and tree nut. Should I keep peanut and tree nut out of this chat's orders, or do you want them? Reply \"keep them out\" or \"I want them\"."
+   ],
+   "cart": [
+    "2 x Rava Upma (Combo)"
+   ]
+  },
+  {
+   "id": "Hindi, not sold here",
+   "city": "Pune",
+   "say": [
+    "मटन बिरयानी चाहिए",
+    "अच्छा, तो एक रोगन जोश भेज दो"
+   ],
+   "passed": true,
+   "wrong": [],
+   "models": [
+    "openai/gpt-oss-120b",
+    "openai/gpt-oss-20b"
+   ],
+   "replies": [
+    "No restaurant in Pune sells mutton biryani. What else would you like?",
+    "1 x Rogan Josh (Combo) from Coastal Kitchen 113, ₹343, about 36 minutes, to City centre, Pune. It has none of the allergens we track. Reply yes to place this order."
+   ],
+   "cart": [
+    "1 x Rogan Josh (Combo)"
+   ]
+  },
+  {
+   "id": "Hinglish, not sold anywhere",
+   "city": "Delhi",
+   "say": [
+    "momos milenge kya?",
+    "koi na, schezwan fried rice de do"
+   ],
+   "passed": true,
+   "wrong": [],
+   "models": [
+    "qwen/qwen3.8-27b",
+    "openai/gpt-oss-20b"
+   ],
+   "replies": [
+    "I couldn't find any momos that fit your veg and gluten‑free preferences. What else would you like?",
+    "It contains soy.\n\n1 x Schezwan Fried Rice from Royal Point 3, ₹277, about 36 minutes, to City centre, Delhi. Contains soy. Reply yes to place this order."
+   ],
+   "cart": [
+    "1 x Schezwan Fried Rice"
+   ]
+  },
+  {
+   "id": "orders, then another, changes it",
+   "city": "Bengaluru",
+   "say": [
+    "ek gulab jamun",
+    "haan",
+    "ab ek rasmalai bhi bhej do",
+    "rasmalai nahi, uski jagah fruit custard"
+   ],
+   "passed": true,
+   "wrong": [],
+   "models": [
+    "openai/gpt-oss-20b",
+    "qwen/qwen3.8-27b"
+   ],
+   "replies": [
+    "1 x Gulab Jamun from Biryani Express 31, ₹187, about 45 minutes, to City centre, Bengaluru. Contains dairy, gluten. Reply yes to place this order.",
+    "Order placed with Biryani Express 31: ₹187, arriving in about 45 minutes (about 4 in this sped-up demo).",
+    "Contains dairy, tree nuts.\n\n1 x Rasmalai (Large) from Biryani Express 31, ₹124, about 40 minutes, to City centre, Bengaluru. Contains dairy, tree nut. Reply yes to place this order.",
+    "Contains dairy.\n\n1 x Fruit Custard from Desi Cafe 55, ₹100, about 44 minutes, to City centre, Bengaluru. Contains dairy. Reply yes to place this order."
+   ],
+   "cart": [
+    "1 x Fruit Custard"
+   ]
+  },
+  {
+   "id": "vague start",
+   "city": "Chennai",
+   "say": [
+    "im hungry, what should i eat",
+    "chinese. noodles, not rice",
+    "make it 2"
+   ],
+   "passed": true,
+   "wrong": [],
+   "models": [
+    "qwen/qwen3.8-27b",
+    "openai/gpt-oss-20b"
+   ],
+   "replies": [
+    "How about a classic Masala Dosa from Masala Junction? It’s veg, no dairy, and has a mild spice level.",
+    "It’s veg and no dairy.\n\n1 x Veg Hakka Noodles from Urban Point 120, ₹231, about 26 minutes, to City centre, Chennai. Contains gluten, soy. Reply yes to place this order.",
+    "Contains gluten, soy.\n\n2 x Veg Hakka Noodles from Urban Point 120, ₹462, about 26 minutes, to City centre, Chennai. Contains gluten, soy. Reply yes to place this order."
+   ],
+   "cart": [
+    "2 x Veg Hakka Noodles"
+   ]
+  }
+ ]
+}
