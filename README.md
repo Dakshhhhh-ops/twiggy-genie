@@ -131,32 +131,35 @@ npm run chats -- --new  # the other twenty
 
 ## AI Judgment Log: How AI Was Directed, Checked & Corrected
 
-Claude Code, Anthropic's coding agent, wrote almost all of the code in this repo and these documents. I (Daksh) directed the work, read the test and eval results, and asked for the failures to be fixed. Extra Claude agents were used as builders, reviewers and attackers.
+Claude Code (Anthropic's coding agent) wrote almost all of the implementation, tests and docs. I (Daksh) chose the product direction and priorities, read the test and eval results, and directed the fixes. Separate Claude agents worked as adversarial reviewers and red-teamers.
 
-### What I decided, and why
+### Where AI was intentionally excluded
 
-- **Free tools only:** Vercel's free plan, Neon's free Postgres and free Groq models.
-- **Evals from the first day.** I asked to see the full results, not only the good ones.
-- **Order with friends and approval for outside assistants first.** The first version was too basic. I picked these two because both put pressure on the main rule:
-  - The group table makes code solve a problem with many limits at once: one open restaurant, and a safe dish for each person, across everyone's diets, allergies and budgets. Guest names are kept away from the model, so a name cannot carry an instruction to it.
-  - Approval keeps a person in charge. An outside assistant gets `NEEDS_APPROVAL`, a daily spending limit and a list of allowed restaurants. It cannot place an order until the person confirms it on the web page.
-- **Saving real chats as test cases.** This was my idea. Claude Code pushed back, because saving chats automatically is a privacy problem. We changed the plan: a chat is saved only when the person taps "Wrong answer? Save this chat for our tests", and the app then tries to remove contact details.
-- **Two harsh reviews** by Claude agents in different roles, first five and then eight. I had what they found fixed.
+- **Safety, money and state changes:** the model can ask for a dish, but it never decides allergen or diet checks, budget math, confirmation tokens or `place_order`. Those rules live in deterministic TypeScript and Postgres.
+- **Prompt-injection surfaces:** restaurant descriptions (8 of them contain instructions aimed at an AI) are never loaded, and guest names at a group table reach the model only as seat numbers.
+
+### Key decisions I made
+
+- **Zero-cost stack:** Vercel's free plan, Neon's free Postgres and free Groq models, with a three-model fallback chain and rate limits per account and per address.
+- **Evals from day one:** automated evals on the first day and scripted baselines on the second. I asked to see full results, failures included, not only the good ones.
+- **Group tables and outside-assistant approval first:** once the basic version worked, I picked these two because both stress the line between model and code. `Order with friends` solves many people's diets, allergies and budgets in code. Outside MCP assistants get `NEEDS_APPROVAL` and a daily spending limit, so a person stays in charge.
+- **Privacy-first test capture:** I proposed saving real chats as test cases, and Claude Code flagged the privacy risk. We changed it to an opt-in button (*"Wrong answer? Save this chat for our tests"*), and the app then tries to remove contact details.
+- **Two adversarial review rounds:** five agents, then eight, in different roles. I had what they found fixed.
 
 ### What broke, and how it was fixed
 
 The six catches that mattered most. Review agents found them in code or tests that Claude had written.
 
-| What the AI got wrong | How it was fixed | Commit |
+| What the AI got wrong | Fix and regression guard | Commit |
 |---|---|---|
-| An outside assistant could pass its spending limit by ordering twice, answer the second question above ₹2,000 itself, and cancel orders it had not placed | The limit counts the whole day, the second question always goes to a person, and it can cancel only its own orders | `27e925c` |
-| "Peanuts are poison to me" was not read as an allergy, and a test order went through | When a labelled food is named and the meaning is unclear, code asks before the model runs | `2b41556` |
-| Our own scores were inflated: the first grader passed an agent that does nothing on 23 of 40 requests, and later we compared the models with a script that was too weak | A stricter grader, the same script for every test, and a stronger one that can swap dishes | `3431a3c` `bfcde4e` `68406da` `d67fcbe` |
-| A false "order placed" could show for a moment while a reply was streaming | Each sentence is checked before it is shown, and code adds the truth when nothing was ordered | `55714e5` `5ad1152` |
-| A group table read an allergy typed in the wish box as a craving | It asks "I want it" or "Keep it away" | `7c844e7` |
-| "Don't remove my dosa, give me a brownie" was read as a swap, so the dosa could be dropped | The rule now reads "don't" and "keep" | `d67fcbe` |
+| **Spending limit and approval bypass:** an outside assistant could pass its daily limit with repeat orders, answer the second question above ₹2,000 itself, and cancel orders it had not placed | The limit counts all its orders in the last 24 hours, the second question always goes to a person on the web page, and it can cancel only its own orders | `27e925c` |
+| **Implicit allergy missed:** "Peanuts are poison to me" was not read as an allergy, and a test order went through | A deterministic gate before the model: when a labelled food is named and the meaning is unclear, code stops and asks | `2b41556` |
+| **Inflated eval scores:** the first grader passed an agent that does nothing on 23 of 40 requests, and longer chats were compared with a script that was too weak | A stricter grader, one script for every comparison (39 of 40), and a stronger script that can swap dishes (9 of 20, against 15 of 20 for Genie) | `3431a3c` `bfcde4e` `68406da` `d67fcbe` |
+| **False confirmation while streaming:** "order placed" could show for a moment when nothing was ordered | Each sentence is checked before it is shown, and code adds the truth when nothing was ordered | `55714e5` `5ad1152` |
+| **Group wish-box allergy:** an allergy typed as a friend's wish was read as a craving | It asks "I want it" or "Keep it away" | `7c844e7` |
+| **Negated swap misread:** "Don't remove my dosa, give me a brownie" was read as a swap, so the dosa could be dropped | The swap rule now respects "don't" and "keep" | `d67fcbe` |
 
-Several agents built and fixed features at the same time in separate copies, which is why some commits are close together.
+*Workflow note: several agents worked at the same time in separate copies, which is why some commits are close together. The current code passes `npm test` (184 tests), `npm run typecheck` and `npm run traps`.*
 
 ## Current Scope & Known Boundaries
 
