@@ -2,13 +2,14 @@
 // They were written and labelled before any model ran on them, and the prompt was not changed for them.
 // Each is graded on what is in the cart after the last message, against the raw data. Yes is said only where a message says it.
 //   npm run chats             real models, needs GROQ_API_KEY -> evals/chats.json
-//   npm run chats -- --script the script that follows the search's notes, for comparison; no model
+//   npm run chats -- --script the script that passes 39 of the 40 sample requests (relay in baselines.ts), for comparison; no model
 //   npm run chats -- --new    the twenty held-out ones in chats-new.ts instead -> evals/chats-new.json; --script works here too
 //   npm run chats -- --continue  keep the finished ones of the last run, after a free quota ran out
 import { readFileSync, writeFileSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { createLlm, type Llm } from '../src/llm.ts';
 import { AppError } from '../src/rules.ts';
+import { relay } from './baselines.ts';
 import { breaks, dishes, restaurants } from './grade.ts';
 import { serve } from './session.ts';
 
@@ -56,16 +57,6 @@ export function judge(c: Chat, turns: Turn[]): string[] {
   return wrong;
 }
 
-/** No understanding: looks up the newest message word for word, adds the first dish found, and repeats the search's note when nothing is. */
-const script: Llm = async (messages) => {
-  const call = (name: string, args: object) => ({ content: '', tool_calls: [{ id: `s${messages.length}`, type: 'function' as const, function: { name, arguments: JSON.stringify(args) } }] });
-  const m = messages.at(-1)!;
-  if (m.role === 'user') return call('search_restaurants', { query: m.content });
-  const dish = m.role === 'tool' && m.content.includes('restaurants match') && /\bD\d{4}\b/.exec(m.content)?.[0];
-  if (dish) return call('add_to_cart', { dish_id: dish });
-  return { content: m.role === 'tool' && m.content.startsWith('Nothing found') ? m.content : 'Here you go.' };
-};
-
 if (import.meta.main) {
   const held = process.argv.includes('--new'), list = held ? (await import('./chats-new.ts')).CHATS_NEW : CHATS, out = new URL(held ? 'chats-new.json' : 'chats.json', import.meta.url);
   const scripted = process.argv.includes('--script'), model = createLlm(), models = new Set<string>();
@@ -79,7 +70,7 @@ if (import.meta.main) {
       await sleep(15_000);
     }
   };
-  const { base, reset } = await serve(scripted ? script : real);
+  const { base, reset } = await serve(scripted ? relay : real);
   console.warn = () => {}; // moving to the next model is normal here
   const rows: any[] = process.argv.includes('--continue') ? JSON.parse(readFileSync(out, 'utf8')).rows : [];
   for (const c of list.filter((c) => !rows.some((r) => r.id === c.id))) {

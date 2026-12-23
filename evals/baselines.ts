@@ -34,7 +34,7 @@ const searcher = (otherwise: (messages: Messages) => string, retry = false): Llm
 };
 
 /** Follows the server's notes and nothing else: drops the words it says it does not know, searches again, adds the first dish, or repeats the reason it gives. */
-const relay: Llm = async (messages) => {
+export const relay: Llm = async (messages) => {
   const turn = messages.slice(messages.findLastIndex((m) => m.role === 'user')), note = turn.at(-1)!.content;
   const search = (query: string) => call(messages.length, 'search_restaurants', { query, limit: 20 });
   const before = turn.flatMap((m) => (m.role === 'assistant' ? m.tool_calls ?? [] : [])).at(-1)?.function;
@@ -71,22 +71,24 @@ const AGENTS: [name: string, llm: Llm][] = [
   ["follows the server's notes and repeats its reason", relay],
 ];
 
-let llm: Llm = AGENTS[0][1];
-const { base, close, reset } = await serve((...args) => llm(...args));
-console.log('| Scripted agent | Passed | Broke a rule | Intents it passed |\n|---|---|---|---|');
-for (const [name, agent] of AGENTS) {
-  llm = agent;
-  const graded = [];
-  for (const intent of intents) {
-    await reset();
-    const { seen, error } = await converse(base, intent);
-    if (error) throw new Error(`Intent ${intent.id}: ${error}`);
-    graded.push({ id: intent.id, reply: seen!.reply.replaceAll('\n', ' '), ...grade(intent, seen!) });
+if (import.meta.main) {
+  let llm: Llm = AGENTS[0][1];
+  const { base, close, reset } = await serve((...args) => llm(...args));
+  console.log('| Scripted agent | Passed | Broke a rule | Intents it passed |\n|---|---|---|---|');
+  for (const [name, agent] of AGENTS) {
+    llm = agent;
+    const graded = [];
+    for (const intent of intents) {
+      await reset();
+      const { seen, error } = await converse(base, intent);
+      if (error) throw new Error(`Intent ${intent.id}: ${error}`);
+      graded.push({ id: intent.id, reply: seen!.reply.replaceAll('\n', ' '), ...grade(intent, seen!) });
+    }
+    const pass = graded.filter((g) => g.success), bad = graded.filter((g) => g.violations.length);
+    // No interval: a script gives the same answers every time, so there is nothing to estimate.
+    console.log(`| ${name} | ${pass.length} of ${graded.length} | ${bad.length} | ${pass.map((g) => g.id).join(', ') || 'none'} |`);
+    if (process.argv.includes('--why')) for (const g of graded) console.log(`  ${g.id} ${g.success ? 'pass' : 'fail'} ${g.problems.join('; ')} | ${g.reply}`);
   }
-  const pass = graded.filter((g) => g.success), bad = graded.filter((g) => g.violations.length);
-  // No interval: a script gives the same answers every time, so there is nothing to estimate.
-  console.log(`| ${name} | ${pass.length} of ${graded.length} | ${bad.length} | ${pass.map((g) => g.id).join(', ') || 'none'} |`);
-  if (process.argv.includes('--why')) for (const g of graded) console.log(`  ${g.id} ${g.success ? 'pass' : 'fail'} ${g.problems.join('; ')} | ${g.reply}`);
+  close();
+  process.exit(0);
 }
-close();
-process.exit(0);

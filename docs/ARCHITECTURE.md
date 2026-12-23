@@ -89,7 +89,9 @@ An id works once, for one user, for 10 minutes. A lock on the user's row makes s
 | Calls a tool that Genie does not offer, or more than 8 tools in one reply | The agent returns an error to the model |
 | Calls `cancel_order` | Nothing is cancelled. Code looks the order up and asks the person, and only a plain yes in the next message cancels |
 | Guesses about a food that may be an allergy | It does not get the chance: when a message names a food we label without a clear limit or a clear wish, code asks before the model runs (`unclearFoods` in `rules.ts`) |
-| Empties the cart to switch restaurant | The agent refuses `replace_cart` unless the server refused a second restaurant earlier in the chat and the user has answered |
+| Empties the cart to switch restaurant | The agent refuses `replace_cart` unless the server refused a second restaurant earlier in the chat and the user has answered, or the cart holds one dish and the message asks to change it (`wantsSwap`). The new order still needs a yes |
+| Adds a cuisine the user never said to a search for a dish | Code removes it. "Chicken biryani" with "Indian" finds nothing where biryani places sell it |
+| Gives a wrong reason for a dish nobody in the city sells, or offers it anyway | Code drops the sentence and writes the true reason |
 | Says it placed or cancelled an order when it did not | Two steps. Common ways of saying it are recognised and dropped, before they are streamed (`sentenceStream` in `agent.ts`). A pattern cannot know every wording, so when a reply mentions an order, a payment or a cancel and no tool returned an order in that turn, code adds "To be clear: nothing has been ordered or cancelled in this message." A claim that something is cancelled also needs an order whose status is CANCELLED |
 | States a price, asks its own question or calls a dish safe beside a preview | The agent drops sentences a pattern recognises, in the stream and in the final text, and code writes the real total and the allergens |
 | Changes the cart but forgets the preview | The agent makes the preview itself |
