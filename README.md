@@ -8,9 +8,9 @@ Built for the India AI Open, Round 2 (AI Engineer, Build).
 
 | | |
 |---|---|
-| Live app | https://twiggy-genie-one-phi.vercel.app |
+| Live app | [twiggy-genie-one-phi.vercel.app](https://twiggy-genie-one-phi.vercel.app) |
 | MCP endpoint | `https://twiggy-genie-one-phi.vercel.app/mcp` (8 tools, bearer token) |
-| Attack it yourself | https://twiggy-genie-one-phi.vercel.app/break.html |
+| Attack it yourself | [Open the red-team page](https://twiggy-genie-one-phi.vercel.app/break.html): 11 attacks on the live server, run from your browser |
 | Design and trade-offs | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
 | Test method and full results | [docs/EVALS.md](docs/EVALS.md) |
 
