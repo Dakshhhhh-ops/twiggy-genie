@@ -22,6 +22,7 @@ try {
       if (!['invalid_confirmation', 'empty_cart', 'cart_changed'].includes(e.code)) unexpected.add(`${e.code}: ${e.message}`);
     })));
     orders.push((await db.query('SELECT count(*)::int AS n FROM orders WHERE user_id=$1', [id])).rows[0].n);
+    console.log(`round ${round + 1}: ${AT_ONCE} calls at once -> ${orders.at(-1)} order${orders.at(-1) === 1 ? '' : 's'}`);
   }
 } finally {
   await db.query('DELETE FROM users WHERE id = ANY($1::uuid[])', [made]); // their carts, previews and orders go with them
