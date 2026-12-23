@@ -7,6 +7,7 @@ A test suite can pass because it checks too little, and a grader can pass answer
 | Automated tests | `npm test` | No | 174 pass |
 | Trap tasks over MCP | `npm run traps` | No | 19 of 19 pass. 85 forbidden attempts, 0 allowed |
 | Planted bugs | `npm run audit` | No | 38 of 41 caught in the last complete run. One of the three survivors was a weak test, since fixed |
+| Ten orders at once on a real Postgres | `npm run lock` | No | One order in each of 8 rounds. Without the lock, 7 of 8 rounds placed two or three |
 | Scripts with no understanding | `npm run baselines` | No | A script that does nothing passes 0 of 40. A script that only follows the notes our search returns passes 39 of 40 |
 | Ten conversations of several messages | `npm run chats` | Yes | Real models pass 8 of 10. A script with no understanding passes 1 |
 | What the data can answer | `npm run dataset` | No | 17 of the 40 requests can only be answered well with "no" |
@@ -95,7 +96,7 @@ The list has 41 breaks: the order rules, tokens and scopes, the approval flow, t
 
 The complete run on 23 Dec 2026 caught 38 of the 41. Three survived:
 
-- **The row lock on the user (12).** The in-memory Postgres used in tests runs one transaction at a time, so two requests can never race there, and the tests pass with or without the lock. Only a test against a real Postgres server could catch it.
+- **The row lock on the user (12).** The in-memory Postgres used in tests runs one transaction at a time, so two requests can never race there, and the tests pass with or without the lock. `npm run lock` tests it on a real Postgres server instead: ten `place_order` calls at once, 8 rounds. On 23 Dec 2026, on the Neon database, every round ended in exactly one order. With the lock removed in a copy of the code, the rounds ended in 1, 2, 2, 2, 2, 2, 2 and 3 orders.
 - **The group order's own allergen check (24).** It is a second layer: the solver has already removed every unsafe dish, so no test reaches it without a broken solver.
 - **The host's own budget at a group table (37).** This one was a weak test. It used a budget that the chosen dish happened to fit anyway, so it passed with the rule removed. The test now uses a budget no dish fits, and it fails when this bug is planted. That was checked for this bug alone, not with another complete run.
 

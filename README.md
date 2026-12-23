@@ -82,6 +82,7 @@ M is a mandatory part of the contest brief and G is a good-to-have. The rest is 
 - **174 automated tests** (`npm test`) with an in-memory Postgres and a scripted model. They cover the order rules, a model that misbehaves on purpose, the group solver against brute force on 400 random tables, and the model client against a fake server that hangs, cuts off and runs out of quota.
 - **19 trap tasks over MCP.** A script makes 85 forbidden attempts through the 8 tools, some of them the same rule on another dish, and the server allows 0. 17 of the 19 also run against the live server.
 - **Planted bugs.** `npm run audit` breaks one rule at a time and records which test notices. The last complete run caught 38 of 41. It exposed one weak test, since fixed; the other two survivors are explained in docs/EVALS.md.
+- **Ten orders at once on a real Postgres.** The row lock that makes ten simultaneous yeses place one order was tested on the real database: one order in each of 8 rounds. With the lock removed, 7 of the 8 rounds placed two or three.
 - **Scripts with no understanding.** Graded like a real model, a script that says nothing or always refuses passes 0 of 40. A script that only follows the notes our own search returns passes 39 of 40. The real models did not beat it, and that is the reason a high score here says more about the server than about the model.
 - **Real models.** All 40 sample requests on the code of `7c7a51b`: 38 passed, none broke a rule, and the server blocked the one unsafe dish a model tried to add. Median time to the first answer was 1.5 seconds, not counting about 15 seconds of waiting for the free quota in 17 of the 40. Because a script passes 39, this run shows that the system is safe and works end to end. It does not show what the model adds.
 - **What the model adds.** Ten conversations of several messages ("one more of those", "actually no, chicken biryani instead", an allergy that comes up late, Hindi), written and labelled before any model ran on them: real models pass 8, a script with no understanding passes 1. A small sample, and one run.
@@ -94,7 +95,6 @@ Tables, the method and what each number does not prove are in [docs/EVALS.md](do
 - **Free models.** When the free quota is used up, Genie answers that it is busy. The API and the MCP server keep working. Chat is capped per account (40 in 10 minutes), per address (200 an hour) and overall (2,000 a day, half of it for test tokens). That slows abuse down but cannot protect a quota this small.
 - **Approval proves a signed-in page, not a person.** Whoever controls the user's browser can approve.
 - **Contest tokens confirm their own orders**, because the hidden tests need that. A connected assistant never can.
-- **One lock is not tested where it matters.** A lock on the user's row makes ten simultaneous yeses place one order. The tests use an in-memory Postgres that runs one transaction at a time, so they pass with or without the lock.
 - **MCP.** The SDK speaks revisions up to 2025-11-25, and `Origin` is not checked on `/mcp`.
 
 The full list with the reasons: [Trade-offs and known weaknesses](docs/ARCHITECTURE.md#trade-offs-and-known-weaknesses).
@@ -111,6 +111,7 @@ npm run typecheck
 npm run traps      # allergen, budget and injection traps over MCP; no model needed
 npm run baselines  # scripts with no understanding, graded like a real model
 npm run audit      # plants one bug at a time and records which test notices
+npm run lock       # ten orders at once on a real Postgres; needs DATABASE_URL
 npm run dataset    # what the data itself can and cannot answer
 npm run chats      # ten conversations of several messages; needs GROQ_API_KEY, or add -- --script
 npm run eval       # the 40 sample requests with real models; needs GROQ_API_KEY

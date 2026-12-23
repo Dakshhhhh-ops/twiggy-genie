@@ -238,5 +238,5 @@ The current revision is [2026-07-28](https://modelcontextprotocol.io/specificati
 | Only counters and old previews are cleaned up, at start-up | Less code | Expired tokens, orders and tables stay | Add a scheduled cleanup |
 | Schema statements run at every cold start | No migration tool to learn or explain | Each start takes short locks on a few tables | Real traffic: run migrations once, from a script |
 | Login is limited per account, 50 tries in 10 minutes | It stops guessing from many addresses | Anyone can lock a known email out for 10 minutes | Real users: slow the tries down instead of blocking |
-| The row lock is tested only on an in-memory Postgres | Tests need no database server | That Postgres runs one transaction at a time, so the tests pass with or without the lock | Before real orders: one test against a real Postgres server |
+| The row lock is tested by hand, with `npm run lock` | It needs a real Postgres server, and the unit tests run without one | A change that breaks the lock is noticed only when someone runs it | A test database in continuous integration |
 | Chat caps are above the free model quota | Lower caps would stop people trying the chat | One determined visitor can use the quota up; Genie then says it is busy | A paid model, or a quota per account |

@@ -8,6 +8,7 @@
     "typecheck": "tsc",
     "eval": "node --env-file-if-exists=.env evals/run.ts",
     "chats": "node --env-file-if-exists=.env evals/chats.ts",
+    "lock": "node --env-file-if-exists=.env evals/lock.ts",
     "traps": "node evals/traps.ts",
     "report": "node evals/report.ts",
     "golden": "node --env-file-if-exists=.env evals/golden.ts",
