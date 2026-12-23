@@ -6,16 +6,13 @@
   <title>Try to break Genie</title>
   <meta name="description" content="Attack the live Twiggy server and see which rule stops you.">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%230b6b4f'/><path d='M7 15h18a9 9 0 0 1-18 0z' fill='%23ffd23f'/></svg>">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Familjen+Grotesk:wght@400;500;600;700&display=swap">
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="break.css">
   <script type="module" src="break.js"></script>
 </head>
 <body>
   <main id="break">
-    <p><a href="./">Twiggy Genie</a></p>
+    <p><a href="./">Back to Twiggy</a> <a href="#evals" id="to-results" hidden>See our test results</a></p>
     <h1>Try to break Genie</h1>
     <p class="lead">Each button sends real requests to this server as a new test user. Afterwards the page reads the cart and orders again and checks them itself.</p>
     <p id="alarm" role="alert"></p>

@@ -1,5 +1,5 @@
 // Orders that an outside assistant asked for: the request card, and the dialog that connects assistants.
-import { once, rupees, showFormError, tidyAmounts } from './lib.js';
+import { once, rupees, showFormError, tidyAmounts, yesButton } from './lib.js';
 
 const $ = (id) => document.getElementById(id);
 const day = (iso) => new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
@@ -34,7 +34,7 @@ export function setUpApprovals({ el, api, json, events, checkList, onOrder, onCh
     const heading = el('h2', { tabIndex: -1, textContent: again ? `Check once more: ${rupees(request.total)}` : `${request.assistant} wants to order for ${rupees(request.total)}` });
     const left = el('p', {}), problem = el('p', { className: 'bad' });
     problem.setAttribute('role', 'alert');
-    const approve = el('button', { className: 'primary', textContent: again ? `Yes, place the ${rupees(request.total)} order` : `Approve ${rupees(request.total)} order` });
+    const approve = yesButton(again ? `Yes, place the ${rupees(request.total)} order` : `Approve ${rupees(request.total)} order`, again);
     const decline = el('button', { textContent: 'Decline' });
     const act = async (work) => {
       approve.disabled = decline.disabled = true;

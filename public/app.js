@@ -1,6 +1,6 @@
 import { setUpApprovals } from './approvals.js';
 import { canListen, canSpeak, finishListening, hush, listen, listening, speak } from './voice.js';
-import { STAGES, checkList, el, events, forPerson, once, refocus, request, rupees, showFormError, tidyAmounts } from './lib.js';
+import { STAGES, checkList, el, events, forPerson, once, refocus, request, rupees, showFormError, tidyAmounts, yesButton } from './lib.js';
 
 const $ = (id) => document.getElementById(id);
 const DIETS = { veg: 'Vegetarian', jain: 'Jain', eggetarian: 'Eggetarian', nonveg: 'Non-vegetarian' };
@@ -159,7 +159,7 @@ async function openShop() {
 /** The Yes and Not yet buttons under an order question, with the checks the server ran. Yes sends the id of this question, so an old screen cannot answer a newer one. */
 function askYes(preview) {
   $('log').append(el('div', { className: 'confirm' }, checkList(preview.checks), el('div', { className: 'actions' },
-    el('button', { className: 'primary', textContent: `Yes, order for ${rupees(preview.total)}`, onclick: () => send('yes', preview.id) }),
+    yesButton(`Yes, order for ${rupees(preview.total)}`, preview.again, () => send('yes', preview.id)),
     el('button', { textContent: 'Not yet', onclick: () => send('not yet') }))));
 }
 /** Buttons for another question code asked, such as "Keep it out" or "I want it". Typing the answer works as well. */
@@ -275,7 +275,7 @@ async function send(text, confirm_id) {
       }
       if (e.type === 'tool_result') steps.lastChild.append(el('div', { textContent: e.ok ? tidyAmounts(e.summary) : forPerson(e.summary), className: e.ok ? '' : 'bad' }));
       if (e.type === 'message') { reply ??= bubble('assistant', ''); reply.lastChild.replaceWith(words(fromGenie(e.text))); }
-      if (e.type === 'error') { reply?.remove(); reply = bubble('error', forPerson(e.message)); finished = true; }
+      if (e.type === 'error') { reply?.remove(); reply = bubble('error', forPerson(e.message)); finished = true; if (!['yes', 'not yet'].includes(text) && !$('message').value) $('message').value = text; }
       if (e.type === 'preview') preview = e;
       if (e.type === 'choices') choices = e.options;
       if (e.type === 'order') track(e.order);

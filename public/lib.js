@@ -44,6 +44,13 @@ export function refocus(node) {
   node.focus({ preventScroll: true });
 }
 
+/** The button for a yes. The second question appears where the first was, so its button waits a second and says something else: a double click answers one question. */
+export function yesButton(text, again, onclick) {
+  const button = el('button', { className: 'primary', textContent: again ? `${text} (second yes)` : text, disabled: !!again, onclick });
+  if (again) setTimeout(() => { button.disabled = false; }, 1000);
+  return button;
+}
+
 /** One request. Every failure becomes an error with a sentence for a person, and the HTTP status when there was an answer. */
 export async function request(path, { method = 'GET', body, headers, signal } = {}) {
   const res = await fetch(path, {

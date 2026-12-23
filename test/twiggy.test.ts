@@ -464,8 +464,10 @@ test('a yes answers only the question its button belongs to, and a no is answere
   assert.match((await press((await open()).id)).text, /^Order placed/);
 
   await preview(1);
+  const outdated = (await open()).id;
   await call('add_to_cart', { dish_id: 'D0001', quantity: 3, mode: 'set' });
-  const changed = (await press((await open()).id)).text;
+  assert.equal(await open(), null, 'a reloaded page is not offered a yes to a cart that has changed');
+  const changed = (await press(outdated)).text;
   assert.match(changed, /went from 1 to 3\.$/);
   assert.doesNotMatch(changed, /preview_order/, 'a person is not told about tools');
 });

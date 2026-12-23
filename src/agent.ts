@@ -185,14 +185,15 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm, ideas: ReturnType<
   });
 
   /** What the browser may see of the saved chat, and the order question that is still open, so a reloaded page can show its Yes button again. */
-  async function history(userId: string) {
-    const { messages, waiting } = await load(userId);
-    const open = waiting?.for === 'order' && new Date(waiting.preview.expires_at) > new Date();
+  async function history(user: User) {
+    const { messages, waiting } = await load(user.id);
+    // Asked of the shop again: after a change to the cart or the profile the old question, and its list of checks, is no longer true.
+    const open = waiting?.for === 'order' ? await db.tx((q) => shop.checkConfirmation(q, user, waiting.preview.confirmation_id)).catch((e) => { if (e instanceof AppError) return null; throw e; }) : null;
     return {
       messages: messages
         .filter((m) => (m.role === 'user' || (m.role === 'assistant' && !m.tool_calls)) && m.content) // text beside a tool call was a working note, and may claim an order
         .map((m) => ({ role: m.role, content: (m.role === 'assistant' && m.shown) || m.content })),
-      pending: open ? { id: waiting.preview.confirmation_id as string, total: waiting.preview.total as number, checks: (waiting.preview.checks ?? []) as string[], again: waiting.again } : null,
+      pending: open && waiting?.for === 'order' ? { id: waiting.preview.confirmation_id as string, total: open.total, checks: open.checks, again: waiting.again } : null,
     };
   }
   const messages = async (userId: string) => (await load(userId)).messages;
@@ -291,12 +292,11 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm, ideas: ReturnType<
       if (!ok) return say(`I could not place the order. ${readError(raw)}`, ...(raw.includes('"cart_changed"') ? ['I could not place the order. It changed after the preview.'] : []));
       if (data.status === 'NEEDS_SECOND_CONFIRMATION') {
         // The server has just compared the cart with the preview, so the checks shown with the first question still hold.
-        waitForYes({ ...preview, confirmation_id: data.confirmation_id }, true);
-        return say(`Please check once more. ${data.reasons.join(' ')} Reply yes again to place it.`);
+        return say(...askForYes(`Please check once more. ${data.reasons.join(' ')}`, { ...preview, confirmation_id: data.confirmation_id, will_ask_twice_because: [] }, true));
       }
       acted = true;
       answer.push({ type: 'order', order: data });
-      say(`Order placed with ${data.restaurant_name}: ${rupees(data.total)}, arriving in about ${data.eta_minutes} minutes.`);
+      say(`Order placed with ${data.restaurant_name}: ${rupees(data.total)}, arriving in about ${data.eta_minutes} minutes (about 4 in this sped-up demo).`);
     }
 
     /** The model may ask for a cancel. Code asks the person, with the restaurant and total from the order itself. */
@@ -396,7 +396,7 @@ export function createAgent(db: Db, shop: Commerce, llm: Llm, ideas: ReturnType<
       const cost = `from ${p.restaurant_name}, ${rupees(p.total)}, about ${p.eta_minutes} minutes`;
       const contains = p.allergens.length ? `Contains ${p.allergens.join(', ').replaceAll('_', ' ')}.` : 'It has none of the allergens we track.';
       const notes = p.will_ask_twice_because.map((r: string) => ` Note: ${r}`).join('');
-      const forPerson = `${named(intro)}${dishes((i) => i.for)} ${cost}, to ${p.address}. ${contains}${notes} Reply yes to place this order.`;
+      const forPerson = `${named(intro)}${dishes((i) => i.for)} ${cost}, to ${p.address}. ${contains}${notes} Reply yes ${again ? 'again ' : ''}to place this order.`;
       const forModel = `${intro}${dishes((_, n) => seat(n))} ${cost}. ${contains}${notes} Reply yes to place this order.`; // no names and no address
       return [forPerson, forModel] as const;
     }

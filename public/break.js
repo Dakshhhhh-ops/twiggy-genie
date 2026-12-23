@@ -418,6 +418,6 @@ async function showEvals() {
     ...part('Saved chats, not counted above', ['Request', 'Result', 'What went wrong'], e.saved),
     ...part('Chat errors and repeated tries', ['Request', 'Every try, in order'], e.repeats),
     el('details', { className: 'trace' }, el('summary', { textContent: `All ${e.answers.length} answers` }), table(['Request', 'Result', 'Genie said'], e.answers)));
-  $('evals').hidden = false;
+  $('evals').hidden = $('to-results').hidden = false;
 }
 showEvals().catch((e) => console.error('The test results could not be loaded.', e));

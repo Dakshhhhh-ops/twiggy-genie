@@ -1,4 +1,4 @@
-import { STAGES, checkList, el, events, forPerson, once, refocus, request, rupees, showFormError, tidyAmounts } from './lib.js';
+import { STAGES, checkList, el, events, forPerson, once, refocus, request, rupees, showFormError, tidyAmounts, yesButton } from './lib.js';
 
 const $ = (id) => document.getElementById(id);
 const code = location.hash.slice(1).toUpperCase(); // after the #, so it is never sent to a server in the address
@@ -70,7 +70,7 @@ function hostButtons(t, alone) {
   if (!asking) return el('div', { className: 'actions' }, el('button', { className: alone ? '' : 'primary', textContent: `Review the order for ${people(t.people.length)}`, onclick: review }));
   return el('div', { className: 'ask' },
     el('p', { textContent: asking.text }), checkList(asking.checks),
-    el('div', { className: 'actions' }, el('button', { className: 'primary', textContent: `Yes, order for ${rupees(asking.total)}`, onclick: place }), el('button', { textContent: 'Not yet', onclick: () => { asking = null; show(shown); } })));
+    el('div', { className: 'actions' }, yesButton(`Yes, order for ${rupees(asking.total)}`, asking.again, place), el('button', { textContent: 'Not yet', onclick: () => { asking = null; show(shown); } })));
 }
 const attempt = (run) => async (e) => {
   e.target.disabled = true;
@@ -85,7 +85,7 @@ const review = attempt(async () => {
 const place = attempt(async () => {
   const r = await (await api('/api/orders', { method: 'POST', body: { confirmation_id: asking.id } })).json();
   if (r.status !== 'NEEDS_SECOND_CONFIRMATION') return show(await (await api(url)).json());
-  asking = { ...asking, id: r.confirmation_id, total: r.total, text: forPerson(`Please check once more. ${r.reasons.join(' ')}`) };
+  asking = { ...asking, id: r.confirmation_id, total: r.total, again: true, text: forPerson(`Please check once more. ${r.reasons.join(' ')}`) };
   show(shown);
 });
 const remove = (button, id) => once(button, async () => {
@@ -165,7 +165,7 @@ async function share(button) {
   const link = { title: 'Eat together', text: 'Join my table and say what you eat:', url: location.href };
   if (navigator.share) return navigator.share(link).catch(() => {});
   const text = button.textContent;
-  await navigator.clipboard.writeText(location.href);
+  try { await navigator.clipboard.writeText(location.href); } catch { return prompt('Copy this link and send it to your friends:', location.href); }
   button.textContent = 'Link copied';
   setTimeout(() => { button.textContent = text; }, 2000);
 }

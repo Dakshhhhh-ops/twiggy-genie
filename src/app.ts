@@ -36,8 +36,8 @@ export async function createApp(db: Db, llm: Llm = createLlm(), world: World = {
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
   // No other site may show our page in a frame and trick someone into tapping Approve. vercel.json repeats this for its static files.
-  // The pages load their own scripts and one font from Google, and nothing else. A script injected into the page could then load nothing and send nothing elsewhere.
-  const CSP = "default-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+  // The pages load their own scripts, styles and font, and nothing else. A script injected into the page could then load nothing and send nothing elsewhere.
+  const CSP = "default-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
   app.use((_req, res, next) => { res.set({ 'X-Frame-Options': 'DENY', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Content-Security-Policy': CSP }); next(); });
   app.use(express.static(fileURLToPath(new URL('../public', import.meta.url)))); // found wherever the server is started from
   app.use(express.json({ limit: '100kb' }));
@@ -87,7 +87,7 @@ export async function createApp(db: Db, llm: Llm = createLlm(), world: World = {
   });
 
   app.post('/api/signup', async (req, res) => {
-    await limit(`signup:${req.ip}`, 20, 60);
+    await limit(`signup:${req.ip}`, 60, 60); // the test account is a signup too, and an office shares one address
     const { email, password, ...profile } = SignupInput.parse(req.body);
     res.status(201).json({ token: await createUser(db, profile, { email, password }) });
   });
@@ -176,7 +176,7 @@ export async function createApp(db: Db, llm: Llm = createLlm(), world: World = {
     res.end();
   });
 
-  app.get('/api/chat', async (req, res) => { res.json(await genie.history((await me(req)).id)); });
+  app.get('/api/chat', async (req, res) => { res.json(await genie.history(await me(req))); });
   app.post('/api/chat/save', async (req, res) => {
     const user = await me(req);
     const { note } = z.object({ note: z.string().trim().max(300).optional() }).parse(req.body ?? {});
