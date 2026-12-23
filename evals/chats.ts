@@ -3,7 +3,9 @@
 // Each is graded on what is in the cart after the last message, against the raw data. Yes is said only where a message says it.
 //   npm run chats             real models, needs GROQ_API_KEY -> evals/chats.json
 //   npm run chats -- --script the script that follows the search's notes, for comparison; no model
-import { writeFileSync } from 'node:fs';
+//   npm run chats -- --new    the twenty held-out ones in chats-new.ts instead -> evals/chats-new.json; --script works here too
+//   npm run chats -- --continue  keep the finished ones of the last run, after a free quota ran out
+import { readFileSync, writeFileSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { createLlm, type Llm } from '../src/llm.ts';
 import { AppError } from '../src/rules.ts';
@@ -65,6 +67,7 @@ const script: Llm = async (messages) => {
 };
 
 if (import.meta.main) {
+  const held = process.argv.includes('--new'), list = held ? (await import('./chats-new.ts')).CHATS_NEW : CHATS, out = new URL(held ? 'chats-new.json' : 'chats.json', import.meta.url);
   const scripted = process.argv.includes('--script'), model = createLlm(), models = new Set<string>();
   const real: Llm = async (messages, tools, onText, options) => {
     for (let tries = 0; ; tries++) try {
@@ -78,8 +81,8 @@ if (import.meta.main) {
   };
   const { base, reset } = await serve(scripted ? script : real);
   console.warn = () => {}; // moving to the next model is normal here
-  const rows = [];
-  for (const c of CHATS) {
+  const rows: any[] = process.argv.includes('--continue') ? JSON.parse(readFileSync(out, 'utf8')).rows : [];
+  for (const c of list.filter((c) => !rows.some((r) => r.id === c.id))) {
     await reset();
     models.clear();
     const api = async (path: string, token = '', body?: object) => fetch(base + path, { method: body ? 'POST' : 'GET', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: body && JSON.stringify(body) });
@@ -95,9 +98,9 @@ if (import.meta.main) {
     if (error) { console.log(`Stopped at "${c.id}": ${error}`); break; }
     const wrong = judge(c, turns);
     rows.push({ id: c.id, city: c.profile.city, say: c.say, passed: !wrong.length, wrong, models: [...models], replies: turns.map((t) => t.reply), cart: turns.at(-1)!.cart.items.map((i) => `${i.quantity} x ${dishes.get(i.dish_id).name}`) });
+    if (!scripted) writeFileSync(out, `${JSON.stringify({ at: new Date().toISOString(), rows }, null, 1)}\n`);
     console.log(`${wrong.length ? 'FAIL' : 'pass'} ${c.id}${wrong.length ? `  <- ${wrong.join('; ')}` : ''}`);
   }
-  console.log(`\n${rows.filter((r) => r.passed).length} of ${rows.length} passed (${CHATS.length} conversations).`);
-  if (!scripted && rows.length === CHATS.length) writeFileSync(new URL('chats.json', import.meta.url), `${JSON.stringify({ at: new Date().toISOString(), rows }, null, 1)}\n`);
+  console.log(`\n${rows.filter((r) => r.passed).length} of ${rows.length} passed (${list.length} conversations).`);
   process.exit(0);
 }
