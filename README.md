@@ -41,7 +41,7 @@ M is a mandatory part of the contest brief and G is a good-to-have. The rest is 
 | M3 MCP server: 8 tools with typed schemas | Done. Tested with the official MCP client library and the official MCP Inspector |
 | M4 Genie agent and web page | Done. Tested with free Groq models |
 | M5 Guardrails in code | Done |
-| M6 Evals | Runner, grader, trap tasks, planted-bug audit, scripted baselines and a dataset check are done. The 40 sample requests were run with real models: 38 passed and none broke a rule. Of twenty longer conversations that nobody had tuned for, real models passed 15 on the first try and a script passes 1. See [docs/EVALS.md](docs/EVALS.md) |
+| M6 Evals | Runner, grader, trap tasks, planted-bug audit, scripted baselines and a dataset check are done. The 40 sample requests were run with real models: 38 passed and none broke a rule. Of twenty longer conversations that nobody had tuned for, real models passed 15 on the first try, and the better of two scripts passes 9. See [docs/EVALS.md](docs/EVALS.md) |
 | G1 Streaming with a tool trace, G3 live tracking | Done |
 | G2 Memory of past orders ("my usual") | Built. Not yet tried with a real model |
 | Hinglish | Allergies, diets, budgets, yes and no are read in Hindi words, in Latin or Devanagari letters |
@@ -79,13 +79,13 @@ M is a mandatory part of the contest brief and G is a good-to-have. The rest is 
 
 ## How it was tested
 
-- **183 automated tests** (`npm test`) with an in-memory Postgres and a scripted model. They cover the order rules, a model that misbehaves on purpose, the group solver against brute force on 400 random tables, and the model client against a fake server that hangs, cuts off and runs out of quota.
+- **184 automated tests** (`npm test`) with an in-memory Postgres and a scripted model. They cover the order rules, a model that misbehaves on purpose, the group solver against brute force on 400 random tables, and the model client against a fake server that hangs, cuts off and runs out of quota.
 - **19 trap tasks over MCP.** A script makes 85 forbidden attempts through the 8 tools, some of them the same rule on another dish, and the server allows 0. 17 of the 19 also run against the live server.
 - **Planted bugs.** `npm run audit` breaks one rule at a time and records which test notices. The last complete run caught 38 of 41. It exposed one weak test, since fixed; the other two survivors are explained in docs/EVALS.md.
 - **Ten orders at once on a real Postgres.** The row lock that makes ten simultaneous yeses place one order was tested on the real database: one order in each of 8 rounds. With the lock removed, 7 of the 8 rounds placed two or three.
 - **Scripts with no understanding.** Graded like a real model, a script that says nothing or always refuses passes 0 of 40. A script that only follows the notes our own search returns passes 39 of 40. The real models did not beat it, and that is the reason a high score here says more about the server than about the model.
 - **Real models.** All 40 sample requests on the code of `7c7a51b`: 38 passed, none broke a rule, and the server blocked the one unsafe dish a model tried to add. Median time to the first answer was 1.5 seconds, not counting about 15 seconds of waiting for the free quota in 17 of the 40. Because a script passes 39, this run shows that the system is safe and works end to end. It does not show what the model adds.
-- **What the model adds.** Conversations of several messages ("one more of those", "swap it for some other biryani she can eat", an allergy that comes up late, Hindi), written and labelled before any model ran on them. On the first ten, real models passed 8. On twenty new ones, written by a separate Claude agent while the first failures were being fixed, they passed 15 on the first try. The script that passes 39 of the 40 single requests passes 0 of the ten and 1 of the twenty. Small samples, and one run each.
+- **What the model adds.** Conversations of several messages ("one more of those", "swap it for some other biryani she can eat", an allergy that comes up late, Hindi), written and labelled before any model ran on them. On the first ten, real models passed 8. On twenty new ones, written by a separate Claude agent while the first failures were being fixed, they passed 15 on the first try (14 when read by hand: one reply mentions nuts without answering the question). The script that passes 39 of the 40 single requests passes 0 of the ten and 1 of the twenty. It cannot swap a dish at all, so a judge agent wrote a second script that always replaces the cart: 4 of the ten and 9 of the twenty. That is the number to read the 15 against. Small samples, and one run each.
 
 Tables, the method and what each number does not prove are in [docs/EVALS.md](docs/EVALS.md).
 
@@ -144,7 +144,9 @@ Another Claude agent found each of these except the last two, which Claude Code 
 | An outside assistant could pass its spending limit by ordering twice, answer the second question above ₹2,000 itself, and cancel orders it had not placed | `27e925c` |
 | An allergy said in unusual words ("peanuts are poison to me") was missed, and the order went through | `2b41556` |
 | A script with no understanding scored 30 of 34 on the stricter grader, by repeating the request back; a second review got 38 of 40 with one fixed sentence | `bfcde4e`, then `441ad71` |
-| We compared the models' 8 of 10 with a weaker script than the one that passes 39 of 40. With the same script it is 0 of 10, not 1 | the commit that adds this row |
+| We compared the models' 8 of 10 with a weaker script than the one that passes 39 of 40. With the same script it is 0 of 10, not 1 | `68406da` |
+| That script cannot swap a dish, so 15 against 1 still flattered the models. A script that can passes 9 | `d67fcbe` |
+| A new rule for swapping dishes read "don't remove my dosa, give me a brownie" as a swap | `d67fcbe` |
 | The script that plants bugs to test the tests went stale after a fix and crashed, while this README still showed its old result | `e30ca51`, and again in `e833e43` |
 | This README said 19 trap tasks pass on the live server. Two of them need the local database, so 17 run there | `bf681d6` |
 | A timer script that pushed commits one by one was stopped but kept running, and pushed one old state again | `18a9b2f`, undone in `92df16d` |
